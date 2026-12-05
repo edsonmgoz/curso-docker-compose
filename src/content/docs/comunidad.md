@@ -6,8 +6,8 @@ description: Canal de Discord del curso, grabaciones de las clases y canales de 
 ## Discord
 
 El curso tiene un canal privado de Discord para consultas entre clases, soporte adicional y contacto
-directo con el docente. La invitación se envía por correo a cada participante inscrito; no se
-publica en este sitio para mantener el canal reservado a quienes cursan el programa.
+directo con el docente. La invitación se comparte en la primera clase con los participantes
+inscritos; no se publica en este sitio para mantener el canal reservado a quienes cursan el programa.
 
 Para que una consulta se resuelva rápido conviene incluir:
 

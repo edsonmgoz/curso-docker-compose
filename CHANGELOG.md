@@ -20,3 +20,11 @@ usa [versionado semántico](https://semver.org/lang/es/).
 - Animaciones sutiles solo con CSS, desactivadas si el sistema pide reducir movimiento: transición
   entre páginas, entrada única de la ilustración de la portada, aparición de la ruta de sesiones al
   hacer scroll y hover en las tarjetas enlazadas.
+
+### Changed
+
+- Calendario reprogramado: el curso empieza el martes 8 de diciembre de 2026 y termina el martes 29
+  de diciembre, con el mismo patrón de días y horarios.
+- PostgreSQL 18.7 en la descarga previa, en la página del proyecto y en la ilustración de la
+  portada.
+- La invitación de Discord se comparte en la primera clase, no por correo.

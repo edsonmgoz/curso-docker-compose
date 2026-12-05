@@ -111,7 +111,7 @@ def svg(c, animado=True):
 {pieza(tarjeta(c, 34, 66, 186, 84, c['acento'], 'catalog-api', 'spring boot · :8080'), 120)}
 {pieza(flecha(c, 222, 108, 256, 108) + f'''
   <text x="239" y="98" text-anchor="middle" font-family="{MONO}" font-size="10" fill="{c['secundario']}">red</text>''', 320, "derecha")}
-{pieza(tarjeta(c, 260, 66, 186, 84, c['teal'], 'postgres', '18.6 · :5432'), 420)}
+{pieza(tarjeta(c, 260, 66, 186, 84, c['teal'], 'postgres', '18.7 · :5432'), 420)}
 {pieza(flecha(c, 353, 152, 353, 190), 620, "abajo")}
 {pieza(f'''
   <g filter="url(#sombra)">

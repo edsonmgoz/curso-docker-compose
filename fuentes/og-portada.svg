@@ -46,7 +46,7 @@
   <path d="M270 66h-0a10 10 0 0 0-10 10v64a10 10 0 0 0 10 10h0z" fill="#2f8f83"/>
   <rect x="260" y="75" width="4" height="66" fill="#2f8f83"/>
   <text x="282" y="102" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#22364a">postgres</text>
-  <text x="282" y="126" font-family="Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#6b7a8d">18.6 · :5432</text>
+  <text x="282" y="126" font-family="Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#6b7a8d">18.7 · :5432</text>
   </g>
 
   <g class="pieza pieza--abajo" style="--retardo: 620ms">
