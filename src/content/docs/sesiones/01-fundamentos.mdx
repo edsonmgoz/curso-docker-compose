@@ -7,6 +7,7 @@ sidebar:
   order: 1
 ---
 
+import { Aside, Steps } from '@astrojs/starlight/components';
 import SesionCabecera from '../../../components/SesionCabecera.astro';
 
 <SesionCabecera numero={1} />
@@ -19,3 +20,179 @@ import SesionCabecera from '../../../components/SesionCabecera.astro';
 - Instalación de Docker Desktop o Docker Engine y verificación del entorno.
 - Comandos esenciales: `run`, `ps`, `images`, `logs`, `exec`, `stop` y `rm`.
 - Docker Hub: qué es, cómo buscar imágenes oficiales y criterios básicos para confiar en una imagen.
+
+## Antes de la sesión
+
+- Docker instalado según la [guía de instalación](/curso-docker-compose/preparacion/instalacion/).
+  La instalación puede completarse durante la primera hora de la clase; quien no termine a tiempo
+  hace la práctica en Killercoda (ver más abajo).
+- Una cuenta gratuita en [Docker Hub](https://hub.docker.com/).
+
+## Conceptos clave
+
+- **Imagen**: plantilla de solo lectura con la aplicación y todo lo que necesita para ejecutarse.
+  Se identifica por nombre y tag, por ejemplo `nginx:1.30-alpine`.
+- **Contenedor**: una instancia en ejecución de una imagen. Agrega una capa de escritura propia y se
+  ejecuta como un proceso aislado del resto del sistema.
+- **Contenedor frente a máquina virtual**: la máquina virtual arranca un sistema operativo completo,
+  con su propio kernel; el contenedor comparte el kernel del host. Por eso pesa megabytes en lugar
+  de gigabytes y arranca en segundos.
+- **Arquitectura cliente-servidor**: el comando `docker` es un cliente que envía peticiones a la API
+  del daemon `dockerd`. El daemon crea y gestiona imágenes, contenedores, redes y volúmenes, y
+  descarga las imágenes desde un registry, por defecto Docker Hub. En macOS y Windows, Docker
+  Desktop ejecuta el daemon dentro de una máquina virtual Linux liviana.
+- **Tag**: la versión de una imagen. Si se omite, Docker usa `latest`, que es solo la etiqueta por
+  defecto: no garantiza la versión más reciente.
+- **Docker Hub**: el registry público por defecto. En [hub.docker.com](https://hub.docker.com/) se
+  filtra la búsqueda por contenido de confianza (Docker Official Image, Verified Publisher,
+  Docker-Sponsored Open Source o Docker Hardened Images). Antes de usar una imagen conviene revisar
+  que tenga un tag con versión explícita, actualizaciones recientes, documentación y Dockerfile
+  públicos y un mantenedor identificable.
+
+## Comandos
+
+| Comando | Qué hace |
+|---|---|
+| `docker run` | Crea un contenedor a partir de una imagen y lo inicia; si la imagen no está en el equipo, la descarga |
+| `docker ps` | Lista los contenedores en ejecución; con `-a`, también los detenidos |
+| `docker images` | Lista las imágenes descargadas |
+| `docker logs` | Muestra la salida del proceso del contenedor |
+| `docker exec` | Ejecuta un comando dentro de un contenedor en marcha |
+| `docker stop` | Detiene un contenedor; conserva su capa de escritura |
+| `docker start` | Vuelve a iniciar un contenedor detenido |
+| `docker rm` | Elimina un contenedor detenido |
+| `docker pull` | Descarga una imagen sin ejecutarla |
+
+## Práctica guiada
+
+Los comandos se ejecutan en la terminal del curso: Ubuntu (WSL 2) o Git Bash en Windows, Terminal
+en macOS y la terminal habitual en Linux.
+
+<Aside type="tip" title="Sin Docker instalado: Killercoda">
+	Quien todavía no tenga Docker puede hacer esta práctica en el navegador. Se crea una cuenta
+	gratuita en [Killercoda](https://killercoda.com/) y se abre el [playground de
+	Ubuntu](https://killercoda.com/playgrounds/scenario/ubuntu), que ya trae Docker. El plan gratuito
+	elimina el entorno después de una hora, así que conviene abrirlo justo antes de empezar. En
+	Killercoda el servidor web se comprueba con `curl` en su propia terminal: el navegador del equipo
+	no llega a `localhost:8080`. Killercoda solo cubre esta sesión; desde la sesión 2 se necesita Docker
+	instalado en el equipo.
+</Aside>
+
+<Steps>
+
+1. Verificar el entorno. `docker version` debe mostrar dos bloques, `Client` y `Server`, y
+   `hello-world` imprime un mensaje con los pasos que siguió Docker para ejecutarlo:
+
+   ```bash
+   docker version
+   docker run --rm hello-world
+   ```
+
+2. Comprobar que un contenedor comparte el kernel del host y solo ve sus propios procesos. La
+   primera línea responde `Linux` seguido de la versión del kernel; la segunda muestra un único
+   proceso, con PID 1:
+
+   ```bash
+   docker run --rm alpine:3.24 uname -sr
+   docker run --rm alpine:3.24 ps
+   ```
+
+3. Iniciar un servidor web en segundo plano (`-d`), con un nombre (`--name`) y el puerto 80 del
+   contenedor publicado en el 8080 del equipo (`-p`):
+
+   ```bash
+   docker run -d --name web -p 8080:80 nginx:1.30-alpine
+   ```
+
+4. Comprobar que está en ejecución y que responde. `curl -I` debe devolver `HTTP/1.1 200 OK`; con
+   Docker instalado en el equipo, también se puede abrir http://localhost:8080 en el navegador:
+
+   ```bash
+   docker ps
+   curl -I localhost:8080
+   ```
+
+5. Ver la salida del servidor y ejecutar un comando dentro del contenedor:
+
+   ```bash
+   docker logs web
+   docker exec web nginx -v
+   ```
+
+6. Detener el contenedor, comprobar que sigue existiendo, iniciarlo de nuevo y finalmente eliminarlo:
+
+   ```bash
+   docker stop web
+   docker ps -a
+   docker start web
+   docker stop web
+   docker rm web
+   ```
+
+7. Revisar las imágenes que quedaron en el equipo:
+
+   ```bash
+   docker images
+   ```
+
+8. Iniciar sesión en Docker Hub. El comando muestra un código de un solo uso y abre el navegador
+   para confirmarlo:
+
+   ```bash
+   docker login
+   ```
+
+</Steps>
+
+Para abrir una terminal dentro del contenedor se usa `docker exec -it web sh`, y se sale con `exit`.
+
+## Errores frecuentes
+
+| Mensaje | Causa | Solución |
+|---|---|---|
+| `Cannot connect to the Docker daemon` | Docker Desktop no está iniciado o el servicio no está activo | Iniciar Docker Desktop y esperar a que indique que el motor está en ejecución |
+| `port is already allocated` | Otro proceso usa el puerto 8080 | Publicar en otro puerto, por ejemplo `-p 8081:80` |
+| `The container name "/web" is already in use` | Quedó un contenedor `web` de un intento anterior | `docker rm -f web` y repetir el comando |
+| `the input device is not a TTY` | Git Bash con `docker exec -it` o `docker run -it` | Anteponer `winpty`: `winpty docker exec -it web sh` |
+| `toomanyrequests` al descargar | Límite de descargas de Docker Hub sin sesión iniciada | `docker login` |
+| Un argumento aparece como `C:/Program Files/Git/...` | Git Bash convirtió una ruta que empieza con `/` | Ejecutar `export MSYS_NO_PATHCONV=1` al abrir la terminal |
+
+## Desde la experiencia en producción
+
+- Un contenedor no se administra como un servidor: no se entra por SSH a instalar paquetes ni se
+  guardan datos dentro. Si algo cambia, se construye una imagen nueva y se reemplaza el contenedor.
+- Toda imagen se referencia con un tag explícito. Depender de `latest` hace que dos equipos
+  ejecuten versiones distintas sin saberlo.
+- Las aplicaciones escriben sus logs en la salida estándar, para que `docker logs` y cualquier
+  herramienta de observabilidad los recojan sin configuración adicional.
+- Solo se publican los puertos que deben ser accesibles desde fuera del equipo.
+
+## Reto opcional
+
+Ejecutar dos servidores web a la vez, `web` en el puerto 8080 y `web2` en el 8081, comprobar que
+ambos responden con `curl -I` y eliminarlos con un solo comando.
+
+<details>
+<summary>Una solución posible</summary>
+
+```bash
+docker run -d --name web -p 8080:80 nginx:1.30-alpine
+docker run -d --name web2 -p 8081:80 nginx:1.30-alpine
+curl -I localhost:8080
+curl -I localhost:8081
+docker rm -f web web2
+```
+
+`docker rm -f` detiene y elimina en un solo paso todos los contenedores que se le indican.
+
+</details>
+
+## Documentación oficial
+
+- [Docker overview](https://docs.docker.com/get-started/docker-overview/): arquitectura y
+  conceptos.
+- [What is a container?](https://docs.docker.com/get-started/docker-concepts/the-basics/what-is-a-container/)
+- [Referencia de `docker container run`](https://docs.docker.com/reference/cli/docker/container/run/)
+- [Trusted content en Docker Hub](https://docs.docker.com/docker-hub/image-library/trusted-content/):
+  Docker Official Images, Verified Publisher, Docker-Sponsored Open Source y Docker Hardened Images.
+- [Docker Hub usage and limits](https://docs.docker.com/docker-hub/usage/)

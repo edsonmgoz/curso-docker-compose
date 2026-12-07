@@ -27,6 +27,6 @@ incorpora a medida que avanza el curso, y la cabecera de la página indica si ya
 - Los comandos se copian con el botón que aparece al pasar el cursor sobre cada bloque.
 - Cuando un comando cambia según el sistema operativo, se muestra en pestañas. La pestaña elegida se
   recuerda en todo el sitio.
-- Los comandos se escriben para una terminal Bash: Ubuntu (WSL) en Windows, Terminal en macOS y la
-  terminal habitual en Linux.
+- Los comandos se escriben para una terminal Bash: Ubuntu (WSL) o Git Bash en Windows, Terminal en
+  macOS y la terminal habitual en Linux. En Git Bash se ejecuta antes `export MSYS_NO_PATHCONV=1`.
 - El buscador de la parte superior encuentra cualquier comando o concepto del sitio.

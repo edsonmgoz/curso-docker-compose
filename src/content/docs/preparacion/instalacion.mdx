@@ -40,9 +40,12 @@ Docker Desktop en Windows ejecuta los contenedores sobre WSL 2 (Windows Subsyste
   22H2 (build 19045).
 - WSL 2.1.5 o superior.
 - Procesador de 64 bits con SLAT y virtualización habilitada en el BIOS/UEFI.
+- El servicio Servidor de Windows (`LanmanServer`) habilitado y con inicio automático.
 
 La documentación lista las ediciones Enterprise, Pro y Education, y aclara que las ediciones Home y
-Education solo ejecutan contenedores Linux. El curso trabaja solo con contenedores Linux.
+Education solo ejecutan contenedores Linux. El curso trabaja solo con contenedores Linux. En equipos
+con procesador Arm, Docker Desktop para Windows está en acceso anticipado (Early Access), con los
+mismos requisitos.
 
 <Steps>
 
@@ -83,6 +86,20 @@ Education solo ejecutan contenedores Linux. El curso trabaja solo con contenedor
 	automática que se ve en la sesión 5.
 </Aside>
 
+<Aside title="Alternativa: Git Bash">
+Quien prefiera no usar la terminal de Ubuntu puede usar Git Bash, que se instala con [Git for
+Windows](https://gitforwindows.org/). Docker Desktop se instala igual, con los pasos anteriores:
+solo cambia la terminal. Git Bash convierte en rutas de Windows los argumentos que empiezan con
+`/`, por eso al abrir cada terminal se ejecuta:
+
+```bash
+export MSYS_NO_PATHCONV=1
+```
+
+Si `docker run -it` o `docker exec -it` responden `the input device is not a TTY`, se antepone
+`winpty` al comando.
+</Aside>
+
 </TabItem>
 <TabItem label="macOS">
 
@@ -113,7 +130,7 @@ Docker Desktop admite la versión actual de macOS y las dos versiones mayores an
 <TabItem label="Linux">
 
 En Linux se instala Docker Engine directamente, sin máquina virtual intermedia. Los pasos siguientes
-corresponden a Ubuntu 22.04, 24.04 y 26.04 LTS. Para otras distribuciones se sigue la [guía oficial
+corresponden a Ubuntu 22.04 LTS, 24.04 LTS, 26.04 LTS y 26.10. Para otras distribuciones se sigue la [guía oficial
 de cada una](https://docs.docker.com/engine/install/).
 
 <Steps>

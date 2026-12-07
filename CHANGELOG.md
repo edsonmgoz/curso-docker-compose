@@ -20,6 +20,8 @@ usa [versionado semántico](https://semver.org/lang/es/).
 - Animaciones sutiles solo con CSS, desactivadas si el sistema pide reducir movimiento: transición
   entre páginas, entrada única de la ilustración de la portada, aparición de la ruta de sesiones al
   hacer scroll y hover en las tarjetas enlazadas.
+- Material de la sesión 1: conceptos clave, comandos, práctica guiada con alternativa en Killercoda,
+  errores frecuentes, recomendaciones, reto opcional y documentación oficial.
 
 ### Changed
 
@@ -28,3 +30,6 @@ usa [versionado semántico](https://semver.org/lang/es/).
 - PostgreSQL 18.7 en la descarga previa, en la página del proyecto y en la ilustración de la
   portada.
 - La invitación de Discord se comparte en la primera clase, no por correo.
+- Guía de instalación: alternativa Git Bash en Windows, requisito del servicio `LanmanServer`,
+  Docker Desktop para Arm en acceso anticipado y Ubuntu 26.10 entre las versiones admitidas.
+- Verificación del entorno: descarga previa de `alpine:3.24` y `nginx:1.30-alpine`.
