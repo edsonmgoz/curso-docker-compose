@@ -33,3 +33,6 @@ usa [versionado semántico](https://semver.org/lang/es/).
 - Guía de instalación: alternativa Git Bash en Windows, requisito del servicio `LanmanServer`,
   Docker Desktop para Arm en acceso anticipado y Ubuntu 26.10 entre las versiones admitidas.
 - Verificación del entorno: descarga previa de `alpine:3.24` y `nginx:1.30-alpine`.
+- Sesión 1: práctica de tag frente a digest (digest del índice y por plataforma, ejecución fijada
+  por digest), `docker exec` con `/etc/os-release`, acceso a puertos en Killercoda con Traffic /
+  Ports y consideraciones de producción sobre el uso de digests.

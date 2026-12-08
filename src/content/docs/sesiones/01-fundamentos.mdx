@@ -43,6 +43,10 @@ import SesionCabecera from '../../../components/SesionCabecera.astro';
   Desktop ejecuta el daemon dentro de una máquina virtual Linux liviana.
 - **Tag**: la versión de una imagen. Si se omite, Docker usa `latest`, que es solo la etiqueta por
   defecto: no garantiza la versión más reciente.
+- **Digest**: la huella SHA-256 del contenido de una imagen, por ejemplo `sha256:8eb04f…`. El
+  publicador puede mover un tag a otra imagen; el digest, en cambio, identifica siempre el mismo
+  contenido. Una imagen multiplataforma tiene un digest de índice, que agrupa todas las
+  arquitecturas, y un digest por cada plataforma.
 - **Docker Hub**: el registry público por defecto. En [hub.docker.com](https://hub.docker.com/) se
   filtra la búsqueda por contenido de confianza (Docker Official Image, Verified Publisher,
   Docker-Sponsored Open Source o Docker Hardened Images). Antes de usar una imagen conviene revisar
@@ -55,13 +59,14 @@ import SesionCabecera from '../../../components/SesionCabecera.astro';
 |---|---|
 | `docker run` | Crea un contenedor a partir de una imagen y lo inicia; si la imagen no está en el equipo, la descarga |
 | `docker ps` | Lista los contenedores en ejecución; con `-a`, también los detenidos |
-| `docker images` | Lista las imágenes descargadas |
+| `docker images` | Lista las imágenes descargadas; con `--digests`, también su digest |
 | `docker logs` | Muestra la salida del proceso del contenedor |
 | `docker exec` | Ejecuta un comando dentro de un contenedor en marcha |
 | `docker stop` | Detiene un contenedor; conserva su capa de escritura |
 | `docker start` | Vuelve a iniciar un contenedor detenido |
 | `docker rm` | Elimina un contenedor detenido |
-| `docker pull` | Descarga una imagen sin ejecutarla |
+| `docker pull` | Descarga una imagen sin ejecutarla y muestra su digest |
+| `docker buildx imagetools inspect` | Muestra el índice de una imagen y el digest de cada plataforma, sin descargarla |
 
 ## Práctica guiada
 
@@ -73,9 +78,11 @@ en macOS y la terminal habitual en Linux.
 	gratuita en [Killercoda](https://killercoda.com/) y se abre el [playground de
 	Ubuntu](https://killercoda.com/playgrounds/scenario/ubuntu), que ya trae Docker. El plan gratuito
 	elimina el entorno después de una hora, así que conviene abrirlo justo antes de empezar. En
-	Killercoda el servidor web se comprueba con `curl` en su propia terminal: el navegador del equipo
-	no llega a `localhost:8080`. Killercoda solo cubre esta sesión; desde la sesión 2 se necesita Docker
-	instalado en el equipo.
+	Killercoda el contenedor corre en otra máquina, así que `localhost:8080` no responde en el
+	navegador del equipo: el servidor web se comprueba con `curl` en la terminal de Killercoda o se
+	abre en el navegador desde el menú de la esquina superior derecha, en **Traffic / Ports**, con el
+	puerto 8080. Killercoda solo cubre esta sesión; desde la sesión 2 se necesita Docker instalado en
+	el equipo.
 </Aside>
 
 <Steps>
@@ -112,11 +119,13 @@ en macOS y la terminal habitual en Linux.
    curl -I localhost:8080
    ```
 
-5. Ver la salida del servidor y ejecutar un comando dentro del contenedor:
+5. Ver la salida del servidor y ejecutar comandos dentro del contenedor. El último muestra que el
+   sistema del contenedor es Alpine Linux, sin importar el sistema operativo del equipo:
 
    ```bash
    docker logs web
    docker exec web nginx -v
+   docker exec web cat /etc/os-release
    ```
 
 6. Detener el contenedor, comprobar que sigue existiendo, iniciarlo de nuevo y finalmente eliminarlo:
@@ -142,6 +151,32 @@ en macOS y la terminal habitual en Linux.
    docker login
    ```
 
+9. Ver el digest de la imagen. La columna `DIGEST` muestra el digest del índice, el mismo que
+   imprime `docker pull` en la línea `Digest:`:
+
+   ```bash
+   docker images --digests nginx
+   ```
+
+10. Ver el índice por dentro. `Digest:` es el del índice; debajo, cada plataforma (`linux/amd64`,
+    `linux/arm64/v8` y otras) tiene su propio digest. Las entradas `unknown/unknown` no son
+    plataformas: son atestaciones de la imagen:
+
+    ```bash
+    docker buildx imagetools inspect nginx:1.30-alpine
+    ```
+
+11. Ejecutar la imagen fijada por su digest. La primera línea guarda la referencia completa,
+    `nginx@sha256:…`, en una variable:
+
+    ```bash
+    DIGEST=$(docker image inspect --format '{{index .RepoDigests 0}}' nginx:1.30-alpine)
+    echo "$DIGEST"
+    docker run -d --name web-fija -p 8081:80 "$DIGEST"
+    curl -I localhost:8081
+    docker rm -f web-fija
+    ```
+
 </Steps>
 
 Para abrir una terminal dentro del contenedor se usa `docker exec -it web sh`, y se sale con `exit`.
@@ -155,6 +190,7 @@ Para abrir una terminal dentro del contenedor se usa `docker exec -it web sh`, y
 | `The container name "/web" is already in use` | Quedó un contenedor `web` de un intento anterior | `docker rm -f web` y repetir el comando |
 | `the input device is not a TTY` | Git Bash con `docker exec -it` o `docker run -it` | Anteponer `winpty`: `winpty docker exec -it web sh` |
 | `toomanyrequests` al descargar | Límite de descargas de Docker Hub sin sesión iniciada | `docker login` |
+| `The requested image's platform (linux/amd64) does not match the detected host platform` | Se fijó el digest de una sola plataforma, distinta de la del equipo; la imagen corre emulada | Usar el digest del índice, el que muestran `docker pull` y `docker images --digests` |
 | Un argumento aparece como `C:/Program Files/Git/...` | Git Bash convirtió una ruta que empieza con `/` | Ejecutar `export MSYS_NO_PATHCONV=1` al abrir la terminal |
 
 ## Desde la experiencia en producción
@@ -163,6 +199,10 @@ Para abrir una terminal dentro del contenedor se usa `docker exec -it web sh`, y
   guardan datos dentro. Si algo cambia, se construye una imagen nueva y se reemplaza el contenedor.
 - Toda imagen se referencia con un tag explícito. Depender de `latest` hace que dos equipos
   ejecuten versiones distintas sin saberlo.
+- Donde el resultado debe ser idéntico en cada despliegue, la imagen se fija por el digest del
+  índice, que sirve en todas las arquitecturas. Se escribe `nginx:1.30-alpine@sha256:…` para que
+  se lea la versión, pero Docker usa solo el digest: si el tag no coincide, no lo advierte. Fijar un
+  digest también congela los parches de seguridad, así que requiere un proceso para actualizarlo.
 - Las aplicaciones escriben sus logs en la salida estándar, para que `docker logs` y cualquier
   herramienta de observabilidad los recojan sin configuración adicional.
 - Solo se publican los puertos que deben ser accesibles desde fuera del equipo.
@@ -196,3 +236,7 @@ docker rm -f web web2
 - [Trusted content en Docker Hub](https://docs.docker.com/docker-hub/image-library/trusted-content/):
   Docker Official Images, Verified Publisher, Docker-Sponsored Open Source y Docker Hardened Images.
 - [Docker Hub usage and limits](https://docs.docker.com/docker-hub/usage/)
+- [Referencia de `docker image pull`](https://docs.docker.com/reference/cli/docker/image/pull/):
+  sección "Pull an image by digest (immutable identifier)".
+- [Building best practices](https://docs.docker.com/build/building/best-practices/): sección "Pin
+  base image versions".
