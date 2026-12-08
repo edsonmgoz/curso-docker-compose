@@ -25,8 +25,10 @@ usa [versionado semántico](https://semver.org/lang/es/).
 
 ### Changed
 
-- Calendario reprogramado: el curso empieza el martes 8 de diciembre de 2026 y termina el martes 29
-  de diciembre, con el mismo patrón de días y horarios.
+- Calendario reprogramado según la coordinación: sesiones 1 a 6 del 8 al 19 de diciembre de 2026,
+  receso académico de fin de año y sesiones 7 a 10 del 7 al 14 de enero de 2027, con los mismos
+  horarios por día (martes y jueves de 19:00 a 22:00, sábado de 09:00 a 12:00). El calendario
+  muestra el receso entre las sesiones 6 y 7.
 - PostgreSQL 18.7 en la descarga previa, en la página del proyecto y en la ilustración de la
   portada.
 - La invitación de Discord se comparte en la primera clase, no por correo.

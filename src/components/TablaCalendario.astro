@@ -1,5 +1,7 @@
 ---
-import { sesiones, fechaCorta, rutaSitio } from '../data/sesiones';
+import { sesiones, fechaCorta, fechaLarga, obtenerSesion, rutaSitio, SESION_ANTES_DEL_RECESO } from '../data/sesiones';
+
+const reanudacion = obtenerSesion(SESION_ANTES_DEL_RECESO + 1);
 ---
 
 <table>
@@ -13,6 +15,7 @@ import { sesiones, fechaCorta, rutaSitio } from '../data/sesiones';
 	<tbody>
 		{
 			sesiones.map((sesion) => (
+				<>
 				<tr>
 					<td>{String(sesion.numero).padStart(2, '0')}</td>
 					<td>
@@ -24,7 +27,23 @@ import { sesiones, fechaCorta, rutaSitio } from '../data/sesiones';
 						<a href={rutaSitio(`sesiones/${sesion.slug}/`)}>{sesion.titulo}</a>
 					</td>
 				</tr>
+				{sesion.numero === SESION_ANTES_DEL_RECESO && (
+					<tr class="receso">
+						<td colspan="3">
+							Receso académico de fin de año. Las clases se reanudan el {fechaLarga(reanudacion).replace(',', '')} de {reanudacion.fecha.slice(0, 4)}.
+						</td>
+					</tr>
+				)}
+				</>
 			))
 		}
 	</tbody>
 </table>
+
+<style>
+	.receso td {
+		text-align: center;
+		font-style: italic;
+		color: var(--sl-color-gray-3);
+	}
+</style>
