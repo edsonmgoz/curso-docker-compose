@@ -7,6 +7,7 @@ sidebar:
   order: 2
 ---
 
+import { Aside, Steps } from '@astrojs/starlight/components';
 import SesionCabecera from '../../../components/SesionCabecera.astro';
 
 <SesionCabecera numero={2} />
@@ -18,3 +19,313 @@ import SesionCabecera from '../../../components/SesionCabecera.astro';
 - Buenas prácticas: imágenes base livianas, `.dockerignore` y versionado de tags, sin depender solo de `latest`.
 - Multi-stage builds: separar la etapa de compilación de la etapa de ejecución.
 - Primera imagen de la aplicación del curso y su publicación en Docker Hub.
+
+## Antes de la sesión
+
+- Docker instalado en el equipo según la [guía de instalación](/curso-docker-compose/preparacion/instalacion/).
+  Desde esta sesión se construyen y publican imágenes, así que Killercoda ya no alcanza.
+- Una cuenta gratuita en [Docker Hub](https://hub.docker.com/) y la sesión iniciada con
+  `docker login`.
+- Las dos imágenes base descargadas, para no esperar la descarga durante la clase:
+
+  ```bash
+  docker pull eclipse-temurin:25-jdk-noble
+  docker pull eclipse-temurin:25-jre-noble
+  ```
+
+## Conceptos clave
+
+- **Dockerfile**: archivo de texto, sin extensión, con las instrucciones para construir una
+  imagen. Cada instrucción parte del resultado de la anterior.
+- **Contexto de build**: la carpeta que se indica al final de `docker build`, normalmente `.`.
+  Solo lo que está en el contexto puede copiarse a la imagen con `COPY`.
+- **`ENTRYPOINT` y `CMD`**: `ENTRYPOINT` es el programa que se ejecuta al iniciar el contenedor;
+  `CMD`, sus argumentos por defecto, que se reemplazan al escribir algo después del nombre de la
+  imagen en `docker run`. Se escriben en forma JSON, con corchetes, para que el programa reciba
+  directamente las señales de `docker stop`.
+- **`EXPOSE`**: documenta el puerto en el que escucha la aplicación. No lo publica: eso lo hace
+  `-p` en `docker run`.
+- **Capas**: cada `RUN`, `COPY` o `ADD` agrega una capa de solo lectura con los archivos que
+  cambiaron. El resto de las instrucciones solo agrega metadatos.
+- **Cache de build**: Docker reutiliza una capa si la instrucción y los archivos que usa no
+  cambiaron. Cuando una capa cambia, todas las siguientes se vuelven a construir; por eso lo que
+  cambia poco va arriba y el código, al final.
+- **Multi-stage build**: un Dockerfile con varias etapas `FROM`. Una etapa compila y la imagen
+  final, que parte de otra base, solo recibe el resultado con `COPY --from`.
+
+## Comandos
+
+| Comando | Qué hace |
+|---|---|
+| `docker build -t nombre:tag .` | Construye una imagen con el Dockerfile y el contexto de la carpeta actual |
+| `docker build --check .` | Revisa el Dockerfile con las reglas de buenas prácticas de Docker, sin construir |
+| `docker history` | Muestra las capas de una imagen, la instrucción que creó cada una y su tamaño |
+| `docker tag` | Agrega otro nombre a una imagen existente, sin copiarla |
+| `docker push` | Publica la imagen en el registry e imprime su digest |
+| `docker login` | Inicia sesión en Docker Hub, requisito para publicar |
+
+## Práctica guiada
+
+Los comandos se ejecutan en la terminal del curso: Ubuntu (WSL 2) o Git Bash en Windows, Terminal
+en macOS y la terminal habitual en Linux. Desde el paso 3, todos se ejecutan en la carpeta del
+proyecto.
+
+<Steps>
+
+1. Antes de tocar la API, un Dockerfile mínimo para ver qué se ejecuta al iniciar un contenedor.
+   Se crea desde la terminal, en una carpeta aparte, sin abrir un editor. La salida esperada es
+   `Hello world` y luego `Hello course`:
+
+   ```bash
+   mkdir -p ~/greeting && cd ~/greeting
+   cat > Dockerfile <<'EOF'
+   FROM alpine:3.24
+   ENTRYPOINT ["echo", "Hello"]
+   CMD ["world"]
+   EOF
+   cat Dockerfile
+   docker build -t greeting:1.0 .
+   docker run --rm greeting:1.0
+   docker run --rm greeting:1.0 course
+   ```
+
+   `ENTRYPOINT` fija el programa, `echo Hello`. `CMD` aporta el argumento por defecto, `world`, y
+   lo que se escribe después del nombre de la imagen lo reemplaza.
+
+2. Obtener el código de la versión 0.1.0 de `catalog-api` desde la carpeta personal. Con Git:
+
+   ```bash
+   cd ~
+   git clone https://github.com/edsonmgoz/catalog-api.git
+   cd catalog-api
+   git switch --detach v0.1.0
+   ```
+
+   Sin Git, se descarga el
+   [zip de la versión 0.1.0](https://github.com/edsonmgoz/catalog-api/archive/refs/tags/v0.1.0.zip),
+   se descomprime y se entra a la carpeta `catalog-api-0.1.0`. En WSL 2 conviene trabajar dentro de
+   la carpeta personal de Linux (`~`) y no en `/mnt/c`: la construcción es mucho más rápida.
+
+3. Crear en la raíz del proyecto un archivo llamado `Dockerfile`, sin extensión, con un primer
+   Dockerfile, construir la imagen y ejecutarla:
+
+   ```dockerfile
+   FROM eclipse-temurin:25-jdk-noble
+   WORKDIR /app
+   COPY . .
+   RUN ./gradlew --no-daemon bootJar
+   EXPOSE 8080
+   ENTRYPOINT ["java", "-jar", "build/libs/catalog-api.jar"]
+   ```
+
+   ```bash
+   docker build -t catalog-api:0.1.0-simple .
+   docker run --rm -p 8080:8080 catalog-api:0.1.0-simple
+   ```
+
+   La primera construcción tarda alrededor de un minuto, porque descarga Gradle y las dependencias.
+   La API responde en http://localhost:8080/swagger-ui.html; se detiene con Ctrl+C.
+
+4. Ver las capas de la imagen y su tamaño. La imagen pesa cerca de 790 MB, y la capa de
+   `RUN ./gradlew` ocupa unos 360 MB con Gradle y las dependencias, que no hacen falta para
+   ejecutar la API:
+
+   ```bash
+   docker history catalog-api:0.1.0-simple
+   docker images catalog-api
+   ```
+
+5. Medir el efecto del orden en el cache. El primer comando agrega un comentario al final de un
+   archivo del código, como si se hubiera hecho un cambio; con `COPY . .` antes del build, Docker
+   repite todo el trabajo de Gradle:
+
+   ```bash
+   echo "// cambio $(date +%s)" >> src/main/java/io/github/edsonmgoz/catalog/CatalogApiApplication.java
+   time docker build -t catalog-api:0.1.0-simple .
+   ```
+
+6. Reemplazar el contenido del `Dockerfile` por una versión ordenada: primero lo que cambia poco
+   (el wrapper de Gradle y la configuración del build) y al final el código:
+
+   ```dockerfile
+   FROM eclipse-temurin:25-jdk-noble
+   WORKDIR /app
+   COPY --chmod=755 gradlew ./
+   COPY gradle gradle
+   COPY settings.gradle build.gradle ./
+   RUN ./gradlew --no-daemon dependencies
+   COPY src src
+   RUN ./gradlew --no-daemon bootJar
+   EXPOSE 8080
+   ENTRYPOINT ["java", "-jar", "build/libs/catalog-api.jar"]
+   ```
+
+   Construir una vez, hacer un cambio en el código y construir de nuevo. La segunda construcción
+   reutiliza las dependencias y tarda unos segundos en lugar de un minuto:
+
+   ```bash
+   docker build -t catalog-api:0.1.0-ordenado .
+   echo "// cambio $(date +%s)" >> src/main/java/io/github/edsonmgoz/catalog/CatalogApiApplication.java
+   time docker build -t catalog-api:0.1.0-ordenado .
+   ```
+
+7. Crear en la raíz del proyecto el archivo `.dockerignore`, para que el contexto no incluya el
+   historial de Git, la caché de Gradle, lo compilado en el equipo ni los archivos de los editores:
+
+   ```text
+   .git
+   .gradle
+   build
+   .idea
+   .vscode
+   *.iml
+   ```
+
+8. Reemplazar el `Dockerfile` por la versión final, con dos etapas: la primera compila con el JDK y
+   la imagen final parte del JRE y solo recibe el jar:
+
+   ```dockerfile
+   FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk-noble AS build
+   WORKDIR /workspace
+   COPY --chmod=755 gradlew ./
+   COPY gradle gradle
+   COPY settings.gradle build.gradle ./
+   RUN ./gradlew --no-daemon dependencies
+   COPY src src
+   RUN ./gradlew --no-daemon bootJar
+
+   FROM eclipse-temurin:25-jre-noble
+   WORKDIR /app
+   COPY --from=build /workspace/build/libs/catalog-api.jar app.jar
+   EXPOSE 8080
+   ENTRYPOINT ["java", "-jar", "app.jar"]
+   ```
+
+9. Revisar el Dockerfile con las reglas de buenas prácticas de Docker, construir la imagen final y
+   compararla con la primera. `--check` debe responder `Check complete, no warnings found.`, y la
+   imagen final pesa cerca de 400 MB:
+
+   ```bash
+   docker build --check .
+   docker build -t catalog-api:0.1.0 .
+   docker images catalog-api
+   ```
+
+10. Ejecutar la imagen final en segundo plano, comprobar que devuelve los cinco productos de ejemplo
+    y detenerla. El código de salida 143 indica que Java recibió la señal de `docker stop` y se
+    detuvo de forma ordenada:
+
+    ```bash
+    docker run -d --name api -p 8080:8080 catalog-api:0.1.0
+    docker logs api
+    curl localhost:8080/api/products
+    docker stop api
+    docker inspect api --format '{{.State.ExitCode}}'
+    docker rm api
+    ```
+
+    Si `curl` no responde, se esperan unos segundos a que la API termine de arrancar.
+
+11. Publicar la imagen en Docker Hub con el nombre de la cuenta en minúsculas. `USUARIO` guarda ese
+    nombre para no repetirlo; se reemplaza su valor por la cuenta propia:
+
+    ```bash
+    USUARIO=tu_usuario_de_docker_hub
+    docker tag catalog-api:0.1.0 $USUARIO/catalog-api:0.1.0
+    docker login
+    docker push $USUARIO/catalog-api:0.1.0
+    ```
+
+    La última línea de `docker push` muestra el digest de la imagen publicada, por ejemplo
+    `0.1.0: digest: sha256:c4269b…`. En [hub.docker.com](https://hub.docker.com/) aparece el
+    repositorio `catalog-api` con el tag `0.1.0`.
+
+12. Comparar con la imagen que publica el docente, construida para dos arquitecturas. El índice
+    muestra una entrada para `linux/amd64` y otra para `linux/arm64`:
+
+    ```bash
+    docker buildx imagetools inspect edsonmgoz/catalog-api:0.1.0
+    ```
+
+</Steps>
+
+<Aside type="note" title="La imagen corre como root">
+	La imagen de esta sesión ejecuta la API con el usuario root, una simplificación consciente. En
+	la sesión 8 se crea un usuario sin privilegios y se explica el riesgo.
+</Aside>
+
+## Errores frecuentes
+
+| Mensaje | Causa | Solución |
+|---|---|---|
+| `failed to read dockerfile: open Dockerfile: no such file or directory` | El comando se ejecutó fuera de la carpeta del proyecto, o el editor guardó el archivo como `Dockerfile.txt` | Entrar a la carpeta del proyecto y comprobar el nombre exacto con `ls` |
+| `"/gradlew": not found` | El contexto no es la carpeta del proyecto | Ejecutar `docker build` desde la raíz de `catalog-api` |
+| `./gradlew: Permission denied` | El zip descargado perdió el permiso de ejecución de `gradlew` | Usar `COPY --chmod=755 gradlew ./`, como en el Dockerfile final |
+| `/usr/bin/env: 'sh\r': No such file or directory` | `gradlew` se guardó con fin de línea de Windows | Volver a descargar el código sin editar `gradlew` |
+| `JSONArgsRecommended` en `docker build --check` | `ENTRYPOINT` o `CMD` escritos sin corchetes | Escribirlos en forma JSON: `ENTRYPOINT ["java", "-jar", "app.jar"]` |
+| `denied: requested access to the resource is denied` | Sin `docker login`, o el nombre de la imagen no empieza con el usuario de la cuenta | `docker login` y revisar el valor de `USUARIO` |
+| `port is already allocated` | Otro contenedor o proceso usa el puerto 8080 | Detener el contenedor anterior o publicar en otro puerto, por ejemplo `-p 8081:8080` |
+
+## Desde la experiencia en producción
+
+- La imagen se construye desde el código, no desde un jar compilado en un equipo. Así cualquier
+  persona o servidor de integración obtiene el mismo resultado con solo Docker.
+- Un tag publicado con versión no se vuelve a usar para otro contenido: cada cambio se publica
+  como una versión nueva. El digest que imprime `docker push` identifica exactamente lo que se
+  desplegó.
+- La forma JSON de `ENTRYPOINT` no es un detalle de estilo. Con la forma de texto, el programa
+  corre bajo `/bin/sh -c`, no recibe la señal de `docker stop` y termina forzado (código 137) en
+  lugar de apagarse de forma ordenada (código 143): las peticiones en curso se pierden en cada
+  despliegue.
+- `docker build --check` termina con código distinto de cero si encuentra problemas, así que sirve
+  como control automático antes de construir en un pipeline.
+- Un tag como `eclipse-temurin:25-jre-noble` recibe parches de seguridad con el tiempo. Reconstruir
+  la imagen con regularidad incorpora esos parches; fijar la base por digest da builds idénticos,
+  pero exige un proceso para actualizarla.
+- `COPY` explícito de lo que la aplicación necesita, junto con `.dockerignore`, evita que lleguen a
+  la imagen archivos que no deben estar en ella.
+
+## Reto opcional
+
+Construir una variante de la imagen final con `ENTRYPOINT java -jar app.jar`, sin corchetes, y
+comparar con la original qué proceso tiene el PID 1, qué advierte `docker build --check` y con qué
+código termina cada contenedor al detenerlo.
+
+<details>
+<summary>Una solución posible</summary>
+
+```bash
+sed 's|^ENTRYPOINT .*|ENTRYPOINT java -jar app.jar|' Dockerfile > Dockerfile.shell
+docker build --check -f Dockerfile.shell .
+docker build -f Dockerfile.shell -t catalog-api:shell .
+
+docker run -d --name api-exec catalog-api:0.1.0
+docker run -d --name api-shell catalog-api:shell
+docker top api-exec
+docker top api-shell
+
+docker stop api-exec api-shell
+docker ps -a --filter name=api- --format '{{.Names}} {{.Status}}'
+docker rm api-exec api-shell
+rm Dockerfile.shell
+```
+
+`docker top api-shell` muestra `/bin/sh -c java -jar app.jar` como proceso principal y Java como
+proceso hijo. Al detenerlos, `api-exec` termina con `Exited (143)` y `api-shell` con
+`Exited (137)`: el shell no reenvió la señal y Docker forzó la detención. La construcción de la
+variante es inmediata, porque reutiliza todas las capas: `ENTRYPOINT` solo cambia los metadatos.
+
+</details>
+
+## Documentación oficial
+
+- [Dockerfile reference](https://docs.docker.com/reference/dockerfile/): todas las instrucciones.
+- [Build context](https://docs.docker.com/build/concepts/context/): contexto de build y
+  `.dockerignore`.
+- [Docker build cache](https://docs.docker.com/build/cache/): cuándo se reutiliza una capa.
+- [Multi-stage builds](https://docs.docker.com/build/building/multi-stage/)
+- [Building best practices](https://docs.docker.com/build/building/best-practices/)
+- [Build checks](https://docs.docker.com/build/checks/) y la regla
+  [JSONArgsRecommended](https://docs.docker.com/reference/build-checks/json-args-recommended/).
+- [Referencia de `docker image push`](https://docs.docker.com/reference/cli/docker/image/push/)
+- [Multi-platform builds](https://docs.docker.com/build/building/multi-platform/)

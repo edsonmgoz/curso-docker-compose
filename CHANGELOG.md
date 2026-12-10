@@ -22,6 +22,9 @@ usa [versionado semántico](https://semver.org/lang/es/).
   hacer scroll y hover en las tarjetas enlazadas.
 - Material de la sesión 1: conceptos clave, comandos, práctica guiada con alternativa en Killercoda,
   errores frecuentes, recomendaciones, reto opcional y documentación oficial.
+- Material de la sesión 2: del primer Dockerfile al multi-stage final de `catalog-api`, cache de
+  build, `.dockerignore`, revisión con `docker build --check`, apagado ordenado y publicación en
+  Docker Hub, con errores frecuentes, recomendaciones, reto opcional y documentación oficial.
 
 ### Changed
 
