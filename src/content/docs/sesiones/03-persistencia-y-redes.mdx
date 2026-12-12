@@ -7,6 +7,7 @@ sidebar:
   order: 3
 ---
 
+import { Aside, Steps } from '@astrojs/starlight/components';
 import SesionCabecera from '../../../components/SesionCabecera.astro';
 
 <SesionCabecera numero={3} />
@@ -18,3 +19,380 @@ import SesionCabecera from '../../../components/SesionCabecera.astro';
 - Redes en Docker: la red bridge por defecto frente a las redes definidas por el usuario.
 - Comunicación entre contenedores por nombre, mediante la resolución DNS interna.
 - Publicación de puertos y aislamiento de servicios.
+
+## Antes de la sesión
+
+- Docker instalado en el equipo según la [guía de instalación](/curso-docker-compose/preparacion/instalacion/).
+- Las imágenes de la sesión descargadas, para no esperar la descarga durante la clase:
+
+  ```bash
+  docker pull postgres:18.7
+  docker pull alpine:3.24
+  docker pull edsonmgoz/catalog-api:0.2.0
+  ```
+
+La versión 0.2.0 de `catalog-api` reemplaza la base H2 en memoria por PostgreSQL y recibe la
+conexión por variables de entorno. En esta sesión se usa la imagen que publica el docente, para
+`linux/amd64` y `linux/arm64`; no hace falta construirla.
+
+## Conceptos clave
+
+- **Capa de escritura**: lo que un contenedor escribe fuera de un montaje queda en su capa de
+  escritura y se pierde con `docker rm`.
+- **Volumen**: almacenamiento que Docker crea y administra, con un ciclo de vida propio: se crea,
+  se monta y se elimina aparte del contenedor. Es la opción para bases de datos y datos de la
+  aplicación.
+- **Volumen anónimo**: el que Docker crea con un nombre aleatorio cuando la imagen declara
+  `VOLUME` y no se indica `-v`. Ningún contenedor nuevo lo vuelve a montar.
+- **Bind mount**: una carpeta concreta del equipo montada dentro del contenedor. Sirve para
+  intercambiar archivos con el equipo, como un respaldo o un archivo de configuración.
+- **tmpfs**: montaje en memoria para contenedores Linux. Desaparece al detener el contenedor y lo
+  que se escribe cuenta dentro del límite de memoria del contenedor.
+- **Red bridge por defecto**: la red a la que se conecta todo contenedor sin `--network`. Conecta
+  contenedores, pero no resuelve sus nombres.
+- **Red definida por el usuario**: red creada con `docker network create`. Docker resuelve el
+  nombre de cada contenedor conectado con su DNS interno, por eso la API encuentra a la base como
+  `db`, sin conocer su IP.
+- **Publicar un puerto**: `-p 8080:8080` abre el puerto del contenedor en el equipo. Lo que no se
+  publica no es accesible desde otros equipos; en Linux, el propio equipo sí llega por la IP
+  interna del contenedor.
+
+## Comandos
+
+| Comando | Qué hace |
+|---|---|
+| `docker volume create` | Crea un volumen con nombre |
+| `docker volume ls` | Lista los volúmenes |
+| `docker volume inspect` | Muestra el detalle de un volumen |
+| `docker volume rm` | Elimina un volumen que ningún contenedor usa |
+| `docker network create` | Crea una red bridge definida por el usuario |
+| `docker network inspect` | Muestra la red y los contenedores conectados con su IP |
+| `docker run -v volumen:/ruta` | Monta un volumen; con `./carpeta:/ruta`, una carpeta del equipo |
+| `docker run --network red` | Conecta el contenedor a una red |
+| `docker run --tmpfs /ruta` | Monta un directorio en memoria |
+| `docker port` | Muestra los puertos publicados de un contenedor |
+| `docker exec contenedor psql` | Ejecuta una consulta SQL dentro del contenedor de PostgreSQL |
+
+## Práctica guiada
+
+Los comandos se ejecutan en la terminal del curso: Ubuntu (WSL 2) o Git Bash en Windows, Terminal
+en macOS y la terminal habitual en Linux. En Git Bash, antes de empezar, se ejecuta
+`export MSYS_NO_PATHCONV=1`, para que no convierta en rutas de Windows los argumentos que empiezan
+con `/`.
+
+<Steps>
+
+1. Crear una carpeta de trabajo para la sesión, donde quedará el respaldo:
+
+   ```bash
+   mkdir -p ~/sesion-03 && cd ~/sesion-03
+   ```
+
+2. Comprobar qué pasa con los datos sin un volumen con nombre. Se crea una tabla y se mira dónde
+   guarda PostgreSQL sus datos:
+
+   ```bash
+   docker run -d --name efimero -e POSTGRES_PASSWORD=demo postgres:18.7
+   docker exec efimero psql -U postgres -c "create table nota (texto text)"
+   docker inspect efimero | grep -A3 Mounts
+   ```
+
+   `Type` es `volume` y `Name` es un nombre aleatorio: la imagen de `postgres` declara un volumen
+   y, como no se indicó uno con `-v`, Docker creó un volumen anónimo. Si `psql` responde que no
+   puede conectarse, se esperan unos segundos a que PostgreSQL termine de iniciar.
+
+3. Eliminar el contenedor, crear otro igual y buscar la tabla:
+
+   ```bash
+   docker rm -f efimero
+   docker run -d --name efimero -e POSTGRES_PASSWORD=demo postgres:18.7
+   docker exec efimero psql -U postgres -c "select * from nota"
+   docker inspect efimero | grep -A3 Mounts
+   docker rm -fv efimero
+   ```
+
+   La consulta responde `relation "nota" does not exist`, y `Name` es distinto: el contenedor nuevo
+   recibió otro volumen anónimo, vacío. El primero sigue existiendo, pero ningún contenedor lo
+   vuelve a montar; se elimina con `docker volume rm` seguido del nombre que mostró el paso 2.
+   `docker rm -v` elimina el contenedor junto con sus volúmenes anónimos.
+
+4. Un volumen con nombre: lo que escribe un contenedor lo lee otro, porque el volumen no pertenece
+   a ninguno de los dos:
+
+   ```bash
+   docker volume create datos
+   docker run --rm -v datos:/datos alpine:3.24 touch /datos/nota.txt
+   docker run --rm -v datos:/datos alpine:3.24 ls /datos
+   docker volume rm datos
+   ```
+
+   El segundo contenedor muestra `nota.txt`.
+
+5. Un bind mount: una carpeta del equipo, visible desde el contenedor en los dos sentidos:
+
+   ```bash
+   mkdir carpeta
+   echo hola > carpeta/equipo.txt
+   docker run --rm -v ./carpeta:/carpeta alpine:3.24 ls /carpeta
+   docker run --rm -v ./carpeta:/carpeta alpine:3.24 touch /carpeta/contenedor.txt
+   ls carpeta
+   rm -r carpeta
+   ```
+
+   El contenedor ve `equipo.txt`, creado en el equipo, y el equipo ve `contenedor.txt`, creado en
+   el contenedor.
+
+6. Un tmpfs: `/tmp` queda en memoria y se vacía al detener el contenedor:
+
+   ```bash
+   docker run -d --name temporal --tmpfs /tmp alpine:3.24 sleep 1000
+   docker exec temporal df -h /tmp
+   docker exec temporal touch /tmp/nota.txt
+   docker exec temporal ls /tmp
+   docker restart temporal
+   docker exec temporal ls /tmp
+   docker rm -f temporal
+   ```
+
+   `df` muestra el sistema de archivos `tmpfs`. Tras `docker restart`, `ls /tmp` no muestra nada:
+   `nota.txt` se perdió al detenerse el contenedor. El reinicio tarda unos segundos porque `sleep`
+   no atiende la señal de detención y Docker termina forzándolo.
+
+7. Crear el volumen de la aplicación y levantar PostgreSQL con el volumen montado:
+
+   ```bash
+   docker volume create pgdata
+
+   docker run -d --name db \
+     -e POSTGRES_DB=catalog -e POSTGRES_USER=catalog \
+     -e POSTGRES_PASSWORD=catalog \
+     -v pgdata:/var/lib/postgresql postgres:18.7
+
+   docker logs db
+   docker volume ls
+   ```
+
+   El log termina con `database system is ready to accept connections`. Desde PostgreSQL 18, el
+   volumen se monta en `/var/lib/postgresql`, no en `/var/lib/postgresql/data` como en guías
+   anteriores. Las variables `POSTGRES_*` crean la base y el usuario solo cuando el volumen está
+   vacío.
+
+8. Comprobar la red bridge por defecto. `db` se creó sin `--network`, así que está en esa red,
+   igual que un contenedor `alpine` sin `--network`. Se prueba llegar a `db` por su nombre y por
+   su IP:
+
+   ```bash
+   docker run --rm alpine:3.24 ping -c 1 db
+   IP=$(docker exec db hostname -i) && echo $IP
+   docker run --rm alpine:3.24 ping -c 1 $IP
+   ```
+
+   El ping por nombre responde `ping: bad address 'db'` y el ping por IP responde: la red por
+   defecto conecta los contenedores, pero no resuelve sus nombres. La IP varía en cada equipo.
+
+9. Crear una red propia y recrear `db` en ella, con el mismo volumen. La base se detiene con
+   `docker stop` antes de eliminarla, para que PostgreSQL se apague de forma ordenada. Ahora el
+   nombre `db` se resuelve:
+
+   ```bash
+   docker network create catalog-net
+   docker stop db && docker rm db
+
+   docker run -d --name db --network catalog-net \
+     -e POSTGRES_DB=catalog -e POSTGRES_USER=catalog \
+     -e POSTGRES_PASSWORD=catalog \
+     -v pgdata:/var/lib/postgresql postgres:18.7
+
+   docker logs db
+   docker run --rm --network catalog-net alpine:3.24 ping -c 1 db
+   docker network inspect catalog-net
+   ```
+
+   El log muestra `Database directory appears to contain a database; Skipping initialization`:
+   la base ya estaba en el volumen. El ping responde desde una IP privada, la misma que
+   `docker network inspect` muestra para `db`.
+
+10. Levantar la API en la misma red. Solo se publica su puerto; la base no se publica:
+
+    ```bash
+    docker run -d --name api --network catalog-net -p 8080:8080 \
+      -e DB_HOST=db -e DB_NAME=catalog \
+      -e DB_USER=catalog -e DB_PASSWORD=catalog \
+      edsonmgoz/catalog-api:0.2.0
+
+    docker logs api
+    curl localhost:8080/api/products
+    docker port api
+    docker port db
+    ```
+
+    La API arranca en unos segundos, aplica las migraciones y devuelve los cinco productos de
+    ejemplo; también responde en http://localhost:8080/swagger-ui.html. `docker port db` no
+    devuelve nada: el puerto 5432 no está publicado en el equipo.
+
+11. Crear un producto, eliminar los dos contenedores y recrearlos con los mismos comandos:
+
+    ```bash
+    curl -X POST localhost:8080/api/products \
+      -H "Content-Type: application/json" \
+      -d '{"name": "Webcam HD", "price": 59.90, "stock": 15}'
+
+    docker stop api db
+    docker rm api db
+
+    docker run -d --name db --network catalog-net \
+      -e POSTGRES_DB=catalog -e POSTGRES_USER=catalog \
+      -e POSTGRES_PASSWORD=catalog \
+      -v pgdata:/var/lib/postgresql postgres:18.7
+
+    docker run -d --name api --network catalog-net -p 8080:8080 \
+      -e DB_HOST=db -e DB_NAME=catalog \
+      -e DB_USER=catalog -e DB_PASSWORD=catalog \
+      edsonmgoz/catalog-api:0.2.0
+
+    curl localhost:8080/api/products
+    ```
+
+    La lista tiene seis productos: los datos estaban en el volumen, no en los contenedores. Si
+    `curl` no responde, se esperan unos segundos a que la API termine de arrancar.
+
+12. Respaldar el volumen. La base se detiene para que la copia de sus archivos sea consistente, y
+    un contenedor `alpine` monta el volumen y la carpeta `respaldo` para empaquetarlo:
+
+    ```bash
+    mkdir -p respaldo
+    docker stop db
+    docker run --rm -v pgdata:/datos -v ./respaldo:/respaldo \
+      alpine:3.24 tar czf /respaldo/pgdata.tar.gz -C /datos .
+    ls -lh respaldo
+    ```
+
+    El archivo `pgdata.tar.gz` pesa unos 7 MB. No se avanza al paso siguiente si no existe.
+
+13. Simular la pérdida del volumen y restaurarlo desde el respaldo en un volumen nuevo con el
+    mismo nombre:
+
+    ```bash
+    docker rm -f api db
+    docker volume rm pgdata
+
+    docker volume create pgdata
+    docker run --rm -v pgdata:/datos -v ./respaldo:/respaldo \
+      alpine:3.24 tar xzf /respaldo/pgdata.tar.gz -C /datos
+    ```
+
+14. Levantar la base y la API con los mismos comandos del paso 11 y comprobar los datos:
+
+    ```bash
+    docker run -d --name db --network catalog-net \
+      -e POSTGRES_DB=catalog -e POSTGRES_USER=catalog \
+      -e POSTGRES_PASSWORD=catalog \
+      -v pgdata:/var/lib/postgresql postgres:18.7
+
+    docker logs db
+
+    docker run -d --name api --network catalog-net -p 8080:8080 \
+      -e DB_HOST=db -e DB_NAME=catalog \
+      -e DB_USER=catalog -e DB_PASSWORD=catalog \
+      edsonmgoz/catalog-api:0.2.0
+
+    curl localhost:8080/api/products
+    ```
+
+    El log de `db` muestra `Database directory appears to contain a database; Skipping
+    initialization`, y la API devuelve los seis productos, `Webcam HD` incluido.
+
+</Steps>
+
+<Aside type="note" title="La contraseña en texto plano es provisional">
+	En esta sesión la contraseña de la base se escribe en el comando. En la sesión 7 pasa a un
+	secreto y se explica por qué una variable de entorno no es el lugar adecuado.
+</Aside>
+
+Para eliminar lo creado en la sesión, después de la práctica:
+
+```bash
+docker rm -f api db
+docker network rm catalog-net
+docker volume rm pgdata
+```
+
+## Errores frecuentes
+
+| Mensaje | Causa | Solución |
+|---|---|---|
+| `ping: bad address 'db'` dentro de `catalog-net` | `db` está detenido o no se conectó a esa red | `docker ps` y `docker network inspect catalog-net` |
+| La API termina a los pocos segundos y `docker logs api` muestra `UnknownHostException: db` | La base no está en ejecución o no está en `catalog-net` | Levantar `db` con `--network catalog-net` y volver a crear `api` |
+| `password authentication failed for user "catalog"` | El volumen `pgdata` ya existía con otra contraseña: las variables `POSTGRES_*` solo se aplican con el volumen vacío | Usar la contraseña original, o eliminar el volumen si sus datos no importan |
+| `Error: in 18+, these Docker images are configured to store database data...` | El volumen se montó en `/var/lib/postgresql/data` | Montar en `/var/lib/postgresql` |
+| `volume is in use` | Un contenedor todavía usa el volumen, aunque esté detenido | Eliminar antes el contenedor con `docker rm` |
+| `port is already allocated` | Otro contenedor o proceso usa el puerto 8080 | Detener el contenedor anterior o publicar en otro puerto, por ejemplo `-p 8081:8080` |
+| Un argumento aparece como `C:/Program Files/Git/...` | Git Bash convirtió una ruta que empieza con `/` | Ejecutar `export MSYS_NO_PATHCONV=1` al abrir la terminal |
+
+## Desde la experiencia en producción
+
+- Una base de datos en contenedor siempre lleva un volumen con nombre. El volumen anónimo no se
+  pierde de inmediato, pero nadie lo vuelve a montar: los datos quedan huérfanos y ocupan disco.
+- `docker volume prune` elimina solo los volúmenes anónimos que no usa ningún contenedor; con
+  `--all` elimina también los volúmenes con nombre. En un servidor, esa opción puede borrar una
+  base completa.
+- Publicar un puerto lo abre en todas las interfaces del equipo, no solo para el propio equipo: la
+  documentación de Docker lo califica como inseguro por defecto. Con `-p 127.0.0.1:8080:8080`
+  solo el propio equipo accede. En Linux, además, los puertos publicados no pasan por las reglas de
+  `ufw`: Docker redirige el tráfico antes del firewall.
+- Cada aplicación va en su propia red. La red por defecto no resuelve nombres y conecta entre sí a
+  todos los contenedores que se crearon sin `--network`.
+- Copiar los archivos del volumen exige la base detenida, sirve solo para el conjunto completo de
+  bases y para la misma versión mayor de PostgreSQL. `pg_dump` funciona con la base en marcha y su
+  resultado puede cargarse en versiones más nuevas y en otra arquitectura.
+- Un respaldo que nunca se restauró no está verificado. La prueba es la de esta práctica: restaurar
+  en un volumen vacío y comprobar los datos desde la aplicación.
+- Cambiar de versión mayor de PostgreSQL no es cambiar el tag de la imagen: los archivos de datos
+  de una versión no sirven para otra, y la actualización se hace con `pg_dump` o `pg_upgrade`.
+
+## Reto opcional
+
+Hacer un respaldo lógico de la base con `pg_dump`, sin detenerla, y restaurarlo en un contenedor de
+PostgreSQL nuevo, sin volumen con nombre, para comprobar que contiene los seis productos.
+
+<details>
+<summary>Una solución posible</summary>
+
+```bash
+docker exec db pg_dump -U catalog -d catalog > respaldo/catalog.sql
+
+docker run -d --name db-prueba \
+  -e POSTGRES_DB=catalog -e POSTGRES_USER=catalog \
+  -e POSTGRES_PASSWORD=catalog postgres:18.7
+
+docker exec -i db-prueba psql -U catalog -d catalog < respaldo/catalog.sql
+docker exec db-prueba psql -U catalog -d catalog -c "select count(*) from products"
+docker rm -fv db-prueba
+```
+
+`pg_dump` escribe en la salida estándar las sentencias SQL que reconstruyen la base, y la
+redirección las guarda en el equipo; el archivo pesa unos pocos KB, frente a los 7 MB del
+respaldo de archivos. `docker exec -i` envía el archivo a `psql` por la entrada estándar. Si el
+primer `docker exec` en `db-prueba` responde que no puede conectarse, se esperan unos segundos a
+que PostgreSQL termine de iniciar. La consulta final devuelve `6`.
+
+</details>
+
+## Documentación oficial
+
+- [Storage](https://docs.docker.com/engine/storage/): capa de escritura, volúmenes, bind mounts y
+  tmpfs.
+- [Volumes](https://docs.docker.com/engine/storage/volumes/), incluido el respaldo y la
+  restauración de un volumen.
+- [Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/) y
+  [tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/)
+- [Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): diferencias
+  entre la red por defecto y las redes definidas por el usuario.
+- [Port publishing and mapping](https://docs.docker.com/engine/network/port-publishing/)
+- [Packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/):
+  Docker y `ufw`.
+- [Imagen oficial de PostgreSQL](https://hub.docker.com/_/postgres): variables `POSTGRES_*` y
+  ubicación de los datos.
+- [File system level backup](https://www.postgresql.org/docs/18/backup-file.html) y
+  [SQL dump](https://www.postgresql.org/docs/18/backup-dump.html), en la documentación de
+  PostgreSQL 18.

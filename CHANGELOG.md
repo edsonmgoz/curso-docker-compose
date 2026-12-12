@@ -25,6 +25,10 @@ usa [versionado semántico](https://semver.org/lang/es/).
 - Material de la sesión 2: del primer Dockerfile al multi-stage final de `catalog-api`, cache de
   build, `.dockerignore`, revisión con `docker build --check`, apagado ordenado y publicación en
   Docker Hub, con errores frecuentes, recomendaciones, reto opcional y documentación oficial.
+- Material de la sesión 3: datos efímeros y volúmenes anónimos, ejemplos de volumen, bind mount y
+  tmpfs, PostgreSQL 18.7 con volumen nombrado, red propia con resolución de nombres, `catalog-api`
+  0.2.0 conectada sin publicar la base, y respaldo y restauración del volumen, con errores
+  frecuentes, recomendaciones, reto opcional con `pg_dump` y documentación oficial.
 
 ### Changed
 
