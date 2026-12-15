@@ -1,0 +1,173 @@
+/*
+ * Decoración de temporada: gorro navideño sobre el logo, guirnalda de luces bajo la cabecera y
+ * nieve. Todo depende del atributo data-navidad que pone navidad.mjs, así que deja de verse solo al
+ * llegar la fecha de fin. Para retirarla: borrar la carpeta src/temporada y sus tres referencias en
+ * astro.config.mjs.
+ *
+ * Solo se anima transform, translate y opacity, que el navegador resuelve sin recalcular la
+ * página. Con prefers-reduced-motion no hay nieve y las luces quedan fijas; con colores forzados
+ * no se muestra nada.
+ */
+
+:root {
+	--nieve-copo: rgb(255 255 255 / 0.42);
+	--luz-roja: #e0806b;
+	--luz-dorada: #d9a54a;
+	--luz-verde: #5fbfae;
+	--luz-azul: #6f9fe0;
+}
+
+:root[data-theme='light'] {
+	--nieve-copo: rgb(102 132 168 / 0.3);
+	--luz-roja: #c0492f;
+	--luz-dorada: #b7862c;
+	--luz-verde: #1d6f63;
+	--luz-azul: #2e6bc6;
+}
+
+@media screen and (not (forced-colors: active)) {
+	/*
+	 * Gorro: proporcional al logo, que Starlight dibuja con la altura de la cabecera menos su
+	 * relleno (32 px en móvil, 40 px en escritorio) y centra en vertical dentro del enlace. Las
+	 * medidas se expresan en fracciones del ícono de 32 unidades de logo.svg.
+	 */
+	:root[data-navidad] .site-title {
+		--gorro-logo: calc(var(--sl-nav-height) - 2 * var(--sl-nav-pad-y));
+		position: relative;
+	}
+
+	:root[data-navidad] .site-title::before {
+		content: '';
+		position: absolute;
+		inset-inline-start: calc(var(--gorro-logo) * 7.5 / 32);
+		top: calc(50% - var(--gorro-logo) / 2 - var(--gorro-logo) * 7 / 32);
+		width: calc(var(--gorro-logo) * 18.75 / 32);
+		height: calc(var(--gorro-logo) * 15 / 32);
+		rotate: -8deg;
+		pointer-events: none;
+		background: center / contain no-repeat
+			url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 25 20'><path d='M4.5 15C5 8 9.5 3.2 15 3.2 18.6 3.2 21.2 5.6 22.2 9.2 19.8 8.6 18.2 10.2 19.2 15Z' fill='%23d64545'/><path d='M14.6 15C15 10.4 17.4 7.6 22.2 9.2 19.8 8.6 18.2 10.2 19.2 15Z' fill='%23b63a3a'/><rect x='2.5' y='14' width='19' height='5' rx='2.5' fill='%23f4f6f9' stroke='%23c3ccd6' stroke-width='.6'/><circle cx='22.2' cy='9.6' r='2.4' fill='%23f4f6f9' stroke='%23c3ccd6' stroke-width='.6'/></svg>");
+	}
+
+	/*
+	 * Guirnalda: dos capas de focos sobre el borde inferior de la cabecera de la página. Se usa
+	 * .page > .header porque Expressive Code también usa la clase .header en los bloques de código.
+	 */
+	:root[data-navidad] .page > .header::before,
+	:root[data-navidad] .page > .header::after {
+		content: '';
+		position: absolute;
+		inset-inline: 0;
+		bottom: -5px;
+		height: 9px;
+		pointer-events: none;
+		background-size: 112px 9px;
+		background-repeat: repeat-x;
+	}
+
+	:root[data-navidad] .page > .header::before {
+		background-image:
+			radial-gradient(circle at 14px 50%, var(--luz-roja) 0 1.6px, transparent 3.6px),
+			radial-gradient(circle at 70px 50%, var(--luz-verde) 0 1.6px, transparent 3.6px);
+	}
+
+	:root[data-navidad] .page > .header::after {
+		background-image:
+			radial-gradient(circle at 42px 50%, var(--luz-dorada) 0 1.6px, transparent 3.6px),
+			radial-gradient(circle at 98px 50%, var(--luz-azul) 0 1.6px, transparent 3.6px);
+	}
+}
+
+@media screen and (prefers-reduced-motion: no-preference) and (not (forced-colors: active)) {
+	/* Las dos capas de luces titilan en contrafase: cuando una baja, la otra sube. */
+	:root[data-navidad] .page > .header::before,
+	:root[data-navidad] .page > .header::after {
+		animation: luces-titilar var(--luces-duracion) ease-in-out infinite alternate;
+	}
+
+	:root[data-navidad] .page > .header::before {
+		animation-delay: var(--luces-desfase);
+	}
+
+	:root[data-navidad] .page > .header::after {
+		animation-delay: calc(var(--luces-desfase) - var(--luces-duracion));
+	}
+
+	/*
+	 * Nieve: dos capas fijas con copos dibujados como gradientes radiales en un mosaico. Cada capa
+	 * cae exactamente un mosaico por ciclo, así que el bucle no salta. z-index 3 la deja sobre el
+	 * contenido y bajo la cabecera y la barra lateral de Starlight.
+	 */
+	:root[data-navidad] body::before,
+	:root[data-navidad] body::after {
+		content: '';
+		position: fixed;
+		inset-inline: -24px;
+		bottom: 0;
+		z-index: 3;
+		pointer-events: none;
+		background-repeat: repeat;
+		will-change: transform, translate;
+		animation-iteration-count: infinite;
+		animation-timing-function: linear, ease-in-out;
+		animation-direction: normal, alternate;
+	}
+
+	:root[data-navidad] body::before {
+		top: -360px;
+		background-size: 360px 360px;
+		background-image:
+			radial-gradient(circle at 34px 58px, var(--nieve-copo) 0 1.2px, transparent 2px),
+			radial-gradient(circle at 151px 17px, var(--nieve-copo) 0 1px, transparent 1.8px),
+			radial-gradient(circle at 263px 112px, var(--nieve-copo) 0 1.4px, transparent 2.2px),
+			radial-gradient(circle at 92px 231px, var(--nieve-copo) 0 1px, transparent 1.8px),
+			radial-gradient(circle at 318px 289px, var(--nieve-copo) 0 1.2px, transparent 2px);
+		animation-name: nieve-caida-lejos, nieve-vaiven;
+		animation-duration: var(--nieve-duracion-lejos), var(--nieve-duracion-vaiven-lejos);
+		animation-delay: var(--nieve-desfase-lejos), var(--nieve-desfase-vaiven-lejos);
+	}
+
+	:root[data-navidad] body::after {
+		top: -520px;
+		background-size: 520px 520px;
+		opacity: 0.8;
+		background-image:
+			radial-gradient(circle at 71px 403px, var(--nieve-copo) 0 2px, transparent 3.2px),
+			radial-gradient(circle at 228px 96px, var(--nieve-copo) 0 1.7px, transparent 2.8px),
+			radial-gradient(circle at 389px 271px, var(--nieve-copo) 0 2.2px, transparent 3.4px),
+			radial-gradient(circle at 476px 478px, var(--nieve-copo) 0 1.6px, transparent 2.6px);
+		animation-name: nieve-caida-cerca, nieve-vaiven;
+		animation-duration: var(--nieve-duracion-cerca), var(--nieve-duracion-vaiven-cerca);
+		animation-delay: var(--nieve-desfase-cerca), var(--nieve-desfase-vaiven-cerca);
+	}
+}
+
+@keyframes luces-titilar {
+	from {
+		opacity: 1;
+	}
+	to {
+		opacity: 0.35;
+	}
+}
+
+@keyframes nieve-caida-lejos {
+	to {
+		transform: translate3d(0, 360px, 0);
+	}
+}
+
+@keyframes nieve-caida-cerca {
+	to {
+		transform: translate3d(0, 520px, 0);
+	}
+}
+
+@keyframes nieve-vaiven {
+	from {
+		translate: -12px 0;
+	}
+	to {
+		translate: 12px 0;
+	}
+}

@@ -7,6 +7,7 @@ sidebar:
   order: 4
 ---
 
+import { Aside, Steps } from '@astrojs/starlight/components';
 import SesionCabecera from '../../../components/SesionCabecera.astro';
 
 <SesionCabecera numero={4} />
@@ -18,3 +19,373 @@ import SesionCabecera from '../../../components/SesionCabecera.astro';
 - Levantamiento de una aplicación de varios servicios: backend y base de datos.
 - Variables de entorno y archivos `.env` para separar la configuración del código.
 - Comandos clave aplicados a Compose: `up`, `down`, `logs`, `ps` y `exec`.
+
+## Antes de la sesión
+
+- Docker instalado según la [guía de instalación](/curso-docker-compose/preparacion/instalacion/),
+  con Docker Compose disponible: `docker compose version` debe responder con una versión.
+- Las imágenes de la sesión 3, que se vuelven a usar:
+
+  ```bash
+  docker pull postgres:18.7
+  docker pull edsonmgoz/catalog-api:0.2.0
+  ```
+
+## Conceptos clave
+
+- **Docker Compose**: herramienta que levanta una aplicación de varios contenedores a partir de un
+  archivo que la describe completa. Se usa con `docker compose`, con espacio.
+- **`compose.yaml`**: el archivo de la aplicación, en formato YAML. Es el nombre preferido;
+  `docker-compose.yml` también se acepta. El atributo `version` ya no se usa: Compose lo ignora y
+  advierte que es obsoleto.
+- **Servicio**: cada contenedor que forma la aplicación, por ejemplo `db` y `api`. Los comandos de
+  Compose reciben el nombre del servicio, no el del contenedor.
+- **Proyecto**: el conjunto de servicios, redes y volúmenes de un archivo. Su nombre sale del
+  atributo `name` o, si no está, de la carpeta, y se antepone a todo lo que Compose crea:
+  `catalog-db-1`, `catalog_pgdata`, `catalog_backend`.
+- **Red del proyecto**: Compose crea una red propia para el proyecto, con resolución de nombres
+  entre servicios. Por eso la API encuentra a la base como `db`.
+- **Interpolación**: Compose reemplaza `${VARIABLE}` en el archivo con valores del entorno o del
+  archivo `.env` de la carpeta del proyecto.
+- **`.env`**: archivo con la configuración que cambia entre equipos o entornos. No se versiona; en
+  el repositorio va un `.env.example` con las variables y sin la contraseña.
+- **YAML**: la sangría es parte de la sintaxis. Se usan espacios, nunca tabuladores.
+
+## Comandos
+
+| Comando | Qué hace |
+|---|---|
+| `docker compose up -d` | Crea o actualiza la red, los volúmenes y los contenedores, en segundo plano |
+| `docker compose ps` | Lista los servicios del proyecto; con `-a`, también los detenidos |
+| `docker compose logs servicio` | Muestra el log de un servicio; con `-f`, lo sigue en vivo |
+| `docker compose exec servicio comando` | Ejecuta un comando dentro de un servicio en ejecución |
+| `docker compose down` | Elimina contenedores y red; conserva los volúmenes con nombre |
+| `docker compose down -v` | Elimina también los volúmenes: borra los datos |
+| `docker compose config` | Muestra el archivo con las variables ya resueltas y detecta errores |
+
+## Práctica guiada
+
+Los comandos se ejecutan en la terminal del curso: Ubuntu (WSL 2) o Git Bash en Windows, Terminal
+en macOS y la terminal habitual en Linux. En Git Bash, antes de empezar, se ejecuta
+`export MSYS_NO_PATHCONV=1`.
+
+Los archivos se crean desde la terminal con `cat > archivo <<'EOF'`, sin abrir un editor: se pega
+el bloque completo, hasta la línea `EOF` incluida. Las comillas de `'EOF'` son necesarias, porque
+evitan que la terminal reemplace las variables `${...}` antes de guardar el archivo.
+
+<Steps>
+
+1. Si todavía existen los contenedores de la sesión 3, eliminarlos para liberar el puerto 8080, y
+   crear la carpeta de la sesión:
+
+   ```bash
+   docker rm -f api db
+   docker network rm catalog-net
+   docker volume rm pgdata
+   mkdir -p ~/sesion-04 && cd ~/sesion-04
+   ```
+
+   Si alguno ya no existe, Docker responde que no lo encuentra: no es un problema.
+
+2. Crear un primer `compose.yaml` con un solo servicio, la base de datos:
+
+   ```bash
+   cat > compose.yaml <<'EOF'
+   services:
+     db:
+       image: postgres:18.7
+       environment:
+         POSTGRES_PASSWORD: demo
+   EOF
+   cat compose.yaml
+   ```
+
+3. Levantar el servicio, verlo, leer su log, ejecutar una consulta dentro y retirarlo:
+
+   ```bash
+   docker compose up -d
+   docker compose ps
+   docker compose logs db
+   docker compose exec db psql -U postgres -c "show server_version"
+   docker compose down -v
+   ```
+
+   `up -d` crea la red `sesion-04_default` y el contenedor `sesion-04-db-1`: sin el atributo
+   `name`, el proyecto toma el nombre de la carpeta. `ps`, `logs` y `exec` reciben el nombre del
+   servicio, `db`. La imagen de `postgres` declara un volumen: `-v` lo elimina junto con el resto;
+   sin `-v` quedaría un volumen anónimo huérfano, como en la sesión 3.
+
+4. Reemplazar `compose.yaml` por la aplicación completa de la sesión 3: la API, la base, su red y su
+   volumen:
+
+   ```bash
+   cat > compose.yaml <<'EOF'
+   name: catalog
+
+   services:
+     db:
+       image: postgres:18.7
+       environment:
+         POSTGRES_DB: catalog
+         POSTGRES_USER: catalog
+         POSTGRES_PASSWORD: catalog
+       volumes:
+         - pgdata:/var/lib/postgresql
+       networks:
+         - backend
+
+     api:
+       image: edsonmgoz/catalog-api:0.2.0
+       environment:
+         DB_HOST: db
+         DB_NAME: catalog
+         DB_USER: catalog
+         DB_PASSWORD: catalog
+       ports:
+         - "8080:8080"
+       networks:
+         - backend
+
+   volumes:
+     pgdata:
+
+   networks:
+     backend:
+   EOF
+   ```
+
+   Cada clave equivale a una opción de `docker run`: `image`, `environment` (`-e`), `ports` (`-p`),
+   `volumes` (`-v`) y `networks` (`--network`). Las secciones `volumes` y `networks` de nivel
+   superior reemplazan a `docker volume create` y `docker network create`.
+
+5. Levantar la aplicación y comprobarla:
+
+   ```bash
+   docker compose up -d
+   docker compose ps
+   curl localhost:8080/api/products
+   ```
+
+   Compose crea `catalog_backend`, `catalog_pgdata`, `catalog-db-1` y `catalog-api-1`. La API
+   devuelve los cinco productos de ejemplo y responde en http://localhost:8080/swagger-ui.html. Si
+   `curl` no responde, se esperan unos segundos a que la API termine de arrancar.
+
+6. Crear un producto, retirar la aplicación con `down` y volver a levantarla:
+
+   ```bash
+   curl -X POST localhost:8080/api/products \
+     -H "Content-Type: application/json" \
+     -d '{"name": "Webcam HD", "price": 59.90, "stock": 15}'
+
+   docker compose down
+   docker compose up -d
+   curl localhost:8080/api/products
+   ```
+
+   La lista tiene seis productos: `down` eliminó los contenedores y la red, pero conservó el volumen
+   `catalog_pgdata`.
+
+7. Crear el archivo `.env` con la configuración de la base:
+
+   ```bash
+   cat > .env <<'EOF'
+   DB_NAME=catalog
+   DB_USER=catalog
+   DB_PASSWORD=catalog
+   EOF
+   ```
+
+8. Reemplazar `compose.yaml` por la versión que toma los valores del `.env`, comprobar cómo queda
+   resuelto y aplicarlo:
+
+   ```bash
+   cat > compose.yaml <<'EOF'
+   name: catalog
+
+   services:
+     db:
+       image: postgres:18.7
+       environment:
+         POSTGRES_DB: ${DB_NAME:?falta DB_NAME en el archivo .env}
+         POSTGRES_USER: ${DB_USER:?falta DB_USER en el archivo .env}
+         POSTGRES_PASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+       volumes:
+         - pgdata:/var/lib/postgresql
+       networks:
+         - backend
+
+     api:
+       image: edsonmgoz/catalog-api:0.2.0
+       environment:
+         DB_HOST: db
+         DB_NAME: ${DB_NAME:?falta DB_NAME en el archivo .env}
+         DB_USER: ${DB_USER:?falta DB_USER en el archivo .env}
+         DB_PASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+       ports:
+         - "${API_PORT:-8080}:8080"
+       networks:
+         - backend
+
+   volumes:
+     pgdata:
+
+   networks:
+     backend:
+   EOF
+
+   docker compose config
+   docker compose up -d
+   ```
+
+   `config` muestra el archivo con los valores del `.env` ya puestos. `up -d` responde `Running`
+   para los dos servicios y no recrea nada: la configuración resuelta es la misma que antes.
+
+9. Comprobar qué pasa si falta la configuración. Se aparta el `.env`, se valida el archivo y se
+   devuelve el `.env` a su lugar:
+
+   ```bash
+   mv .env .env.bak
+   docker compose config
+   mv .env.bak .env
+   ```
+
+   Compose se detiene con `required variable DB_NAME is missing a value: falta DB_NAME en el
+   archivo .env` (y lo mismo para las otras dos variables), sin crear ni modificar ningún
+   contenedor.
+
+10. Cambiar un valor del `.env` y aplicarlo. `API_PORT` no está en el archivo, así que hasta ahora se
+    usó el valor por defecto, 8080:
+
+    ```bash
+    echo "API_PORT=8081" >> .env
+    docker compose up -d
+    curl localhost:8081/api/products
+    ```
+
+    Compose solo recrea `api` (`Recreated`); `db` sigue en ejecución (`Running`) y los seis
+    productos siguen ahí. Desde ahora la API responde en el puerto 8081.
+
+11. Diagnosticar con los comandos de Compose: estado, log, variables que recibió la API y una
+    consulta a la base:
+
+    ```bash
+    docker compose ps -a
+    docker compose logs api
+    docker compose logs -f api
+    ```
+
+    `logs -f` sigue el log en vivo; se sale con Ctrl+C y el contenedor sigue en ejecución.
+
+    ```bash
+    docker compose exec api env | grep DB_
+    docker compose exec db psql -U catalog -c "select count(*) from products"
+    ```
+
+    El primero muestra `DB_HOST=db`, `DB_NAME=catalog`, `DB_USER=catalog` y `DB_PASSWORD=catalog`;
+    el segundo, `6`.
+
+</Steps>
+
+<Aside type="note" title="La contraseña en el .env es provisional">
+	El archivo `.env` saca la contraseña del `compose.yaml`, pero sigue siendo texto plano en el
+	equipo y una variable de entorno dentro del contenedor. En la sesión 7 pasa a un secreto.
+</Aside>
+
+Para eliminar lo creado en la sesión, después de la práctica, desde la carpeta `~/sesion-04`:
+
+```bash
+docker compose down -v
+```
+
+`-v` borra también el volumen `catalog_pgdata`, con los productos creados.
+
+## Errores frecuentes
+
+| Mensaje | Causa | Solución |
+|---|---|---|
+| `no configuration file provided: not found` | El comando se ejecutó fuera de la carpeta que tiene `compose.yaml` | `cd ~/sesion-04` |
+| `services.image must be a mapping` | Una clave quedó con la sangría equivocada; aquí, `image` al nivel de `db` | Revisar los espacios: cada nivel lleva dos espacios más que el anterior |
+| `found character that cannot start any token` | El archivo tiene un tabulador | Reemplazar los tabuladores por espacios |
+| `the attribute version is obsolete` | El archivo empieza con `version:`, copiado de una guía antigua | Borrar esa línea; es una advertencia, no un error |
+| `required variable DB_PASSWORD is missing a value` | Falta el `.env`, falta la variable o está vacía | Revisar `.env` en la carpeta del proyecto con `cat .env` |
+| `Bind for 0.0.0.0:8080 failed: port is already allocated` | El contenedor `api` de la sesión 3 sigue en ejecución | `docker rm -f api` o el paso 1 completo |
+| `password authentication failed for user "catalog"` | El volumen `catalog_pgdata` ya existía con otra contraseña | Usar la contraseña original, o `docker compose down -v` si sus datos no importan |
+| `the input device is not a TTY` | Git Bash con `docker compose exec`, que asigna una terminal | Agregar `-T`: `docker compose exec -T db psql ...` |
+| La consulta queda detenida en `(END)` | `psql` abrió el paginador porque la salida no entra en la pantalla | Presionar `q` |
+
+## Desde la experiencia en producción
+
+- El archivo Compose se versiona junto al código: es la descripción ejecutable de cómo se levanta
+  la aplicación, y reemplaza a las instrucciones sueltas en un documento.
+- `name` fija el nombre del proyecto. Sin él, dos carpetas con el mismo nombre en un servidor
+  comparten proyecto y pueden recrearse o borrarse entre sí.
+- `.env` nunca va al repositorio. El `.env.example` sí, con las variables y sin la contraseña: quien
+  clona el proyecto sabe qué configurar.
+- `${VARIABLE:?mensaje}` hace que un despliegue sin configuración falle antes de tocar nada, con un
+  mensaje claro, en lugar de arrancar a medias.
+- `docker compose config --quiet` termina con código distinto de cero si el archivo tiene errores:
+  sirve como control automático antes de desplegar. Sin `--quiet` imprime las contraseñas
+  resueltas, así que su salida no se pega en un ticket ni en un chat.
+- `docker compose down -v` borra los datos. En un servidor, `down` sin `-v` y respaldos del volumen,
+  como en la sesión 3.
+- Solo se publican los puertos que deben verse desde fuera: la base no tiene `ports`. Las imágenes
+  van con versión fija, nunca `latest`.
+
+## Reto opcional
+
+Construir la imagen de la API con Compose a partir del código de la versión 0.2.0, en lugar de
+descargar la imagen publicada.
+
+<details>
+<summary>Una solución posible</summary>
+
+Primero se retira la aplicación de `~/sesion-04`, porque este archivo usa el mismo proyecto,
+`catalog`:
+
+```bash
+cd ~/sesion-04
+docker compose down
+
+cd ~
+git clone https://github.com/edsonmgoz/catalog-api.git catalog-api-0.2.0
+cd catalog-api-0.2.0
+git switch --detach v0.2.0
+cp ~/sesion-04/compose.yaml ~/sesion-04/.env .
+```
+
+Sin Git, se descarga el
+[zip de la versión 0.2.0](https://github.com/edsonmgoz/catalog-api/archive/refs/tags/v0.2.0.zip),
+se descomprime en la carpeta personal y se copian a `catalog-api-0.2.0` los dos archivos de
+`~/sesion-04`.
+
+En el `compose.yaml` copiado se reemplaza la línea `image: edsonmgoz/catalog-api:0.2.0` del
+servicio `api` por estas dos:
+
+```yaml
+    build: .
+    image: catalog-api:local
+```
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+`build: .` construye la imagen con el `Dockerfile` de la carpeta, el de la sesión 2, e `image` le
+da nombre. La primera construcción tarda alrededor de un minuto y medio. Los productos siguen ahí:
+el volumen es el mismo, `catalog_pgdata`, porque el proyecto se llama igual.
+
+</details>
+
+## Documentación oficial
+
+- [Docker Compose](https://docs.docker.com/compose/): qué es y cómo funciona.
+- [Compose file reference](https://docs.docker.com/reference/compose-file/): `services`,
+  `networks`, `volumes` y `name`.
+- [Interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/):
+  `${VARIABLE}`, valores por defecto, variables obligatorias y el archivo `.env`.
+- [Environment variables precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/)
+- [Specify a project name](https://docs.docker.com/compose/how-tos/project-name/)
+- [Networking in Compose](https://docs.docker.com/compose/how-tos/networking/)
+- [Referencia de `docker compose`](https://docs.docker.com/reference/cli/docker/compose/): `up`,
+  `down`, `ps`, `logs`, `exec` y `config`.

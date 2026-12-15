@@ -1,6 +1,7 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import { navidadHead } from './src/temporada/navidad.mjs';
 
 const site = 'https://edsonmgoz.github.io';
 const base = '/curso-docker-compose';
@@ -21,12 +22,13 @@ export default defineConfig({
 			locales: {
 				root: { label: 'Español', lang: 'es' },
 			},
-			customCss: ['./src/styles/custom.css'],
+			customCss: ['./src/styles/custom.css', './src/temporada/navidad.css'],
 			head: [
 				{ tag: 'meta', attrs: { property: 'og:image', content: `${site}${base}/og-portada.png` } },
 				{ tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
 				{ tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
 				{ tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
+				...navidadHead,
 			],
 			sidebar: [
 				{
