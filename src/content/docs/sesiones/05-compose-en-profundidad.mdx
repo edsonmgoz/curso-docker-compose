@@ -7,6 +7,7 @@ sidebar:
   order: 5
 ---
 
+import { Aside, Steps } from '@astrojs/starlight/components';
 import SesionCabecera from '../../../components/SesionCabecera.astro';
 
 <SesionCabecera numero={5} />
@@ -18,3 +19,734 @@ import SesionCabecera from '../../../components/SesionCabecera.astro';
 - Límites básicos de recursos (CPU y memoria) para contenedores.
 - Separación de la configuración por entorno mediante perfiles (`profiles`) y archivos de sobreescritura.
 - Organización de proyectos Compose más grandes: división y reutilización de archivos.
+
+## Antes de la sesión
+
+- El proyecto de la sesión 4 funcionando no es requisito: la sesión parte de la versión 0.3.0 de la
+  API, que ya trae ese `compose.yaml`.
+- Las imágenes de la sesión, alrededor de 1,4 GB en total:
+
+  ```bash
+  docker pull postgres:18.7
+  docker pull edsonmgoz/catalog-api:0.3.0
+  docker pull eclipse-temurin:25-jdk-noble
+  docker pull httpd:2.4.71-alpine3.24
+  docker pull adminer:6.3.1
+  ```
+
+  `eclipse-temurin:25-jdk-noble` es la base de la imagen de desarrollo de Compose Watch;
+  `httpd` se usa solo por la herramienta de carga `ab`, y `adminer`, como herramienta visual de la
+  base.
+- Un editor de texto para modificar archivos del proyecto, por ejemplo Visual Studio Code.
+
+## Conceptos clave
+
+- **Healthcheck**: comando que Docker ejecuta dentro del contenedor cada cierto intervalo para
+  saber si el servicio funciona. El estado pasa de `starting` a `healthy` o `unhealthy` y se ve en
+  `docker compose ps`.
+- **En ejecución no es lo mismo que listo**: sin condición, Compose arranca la API apenas el
+  contenedor de la base está en ejecución, aunque PostgreSQL todavía no acepte conexiones.
+- **`depends_on` con `condition: service_healthy`**: Compose espera a que la dependencia esté
+  `healthy` antes de crear el servicio. Con `restart: true`, reinicia el servicio cuando
+  `docker compose restart` reinicia su dependencia.
+- **Actuator**: módulo de Spring Boot que publica el estado de la aplicación. `liveness` indica si
+  el proceso está vivo y `readiness`, si puede atender peticiones; en la API, `readiness` incluye la
+  base de datos.
+- **Límites de recursos**: `deploy.resources.limits` fija cuánta CPU y memoria puede usar un
+  contenedor. Si supera la memoria, el kernel lo termina (`OOMKilled`, código 137).
+- **Archivo de sobreescritura**: `compose.override.yaml` se combina automáticamente con
+  `compose.yaml`. Con `-f compose.yaml` se usa solo el archivo base.
+- **Perfiles**: un servicio con `profiles` no se levanta con `up`; solo cuando se activa su perfil
+  o se lo nombra en `run`.
+- **Compose Watch**: sincroniza los archivos del equipo con el contenedor y lo reinicia o
+  reconstruye la imagen según la regla que coincida.
+- **`include`**: incorpora otro archivo Compose al proyecto, para dividirlo por componentes.
+
+## Comandos
+
+| Comando | Qué hace |
+|---|---|
+| `docker compose ps` | Muestra el estado de salud: `health: starting`, `healthy` o `unhealthy` |
+| `docker compose restart servicio` | Reinicia un servicio y, con `restart: true`, los que dependen de él |
+| `docker stats` | Muestra en vivo CPU, memoria y su límite por contenedor; Ctrl+C para salir |
+| `docker compose -f compose.yaml up -d` | Usa solo el archivo base, sin `compose.override.yaml` |
+| `docker compose --profile herramientas up -d` | Levanta también los servicios del perfil `herramientas` |
+| `docker compose run --rm servicio` | Ejecuta un servicio una vez y elimina su contenedor al terminar |
+| `docker compose watch` | Construye, levanta y sincroniza los cambios según `develop.watch` |
+| `docker compose config --services` | Lista los servicios del modelo, con los perfiles activos |
+| `docker compose --profile '*' down -v` | Retira todo, incluidos los servicios de cualquier perfil |
+
+## Práctica guiada
+
+Los comandos se ejecutan en la terminal del curso: Ubuntu (WSL 2) o Git Bash en Windows, Terminal
+en macOS y la terminal habitual en Linux. En Git Bash, antes de empezar, se ejecuta
+`export MSYS_NO_PATHCONV=1`.
+
+Los archivos completos se crean desde la terminal con `cat > archivo <<'EOF'`, como en la sesión 4;
+los cambios de una línea se hacen con el editor.
+
+<Steps>
+
+1. Retirar la aplicación de la sesión 4 y descargar la versión 0.3.0 de la API, que trae el
+   `compose.yaml` de esa sesión:
+
+   ```bash
+   cd ~/sesion-04
+   docker compose down -v
+
+   cd ~
+   git clone https://github.com/edsonmgoz/catalog-api.git catalog-api-0.3.0
+   cd catalog-api-0.3.0
+   git switch --detach v0.3.0
+   ```
+
+   Sin Git, se descarga el
+   [zip de la versión 0.3.0](https://github.com/edsonmgoz/catalog-api/archive/refs/tags/v0.3.0.zip),
+   se descomprime en la carpeta personal y se entra con `cd ~/catalog-api-0.3.0`. Si `~/sesion-04`
+   ya no existe, se omiten las dos primeras líneas.
+
+2. Crear el `.env`, levantar la aplicación y consultar su estado de salud:
+
+   ```bash
+   cat > .env <<'EOF'
+   DB_NAME=catalog
+   DB_USER=catalog
+   DB_PASSWORD=catalog
+   EOF
+
+   docker compose up -d
+   curl localhost:8080/actuator/health
+   curl localhost:8080/actuator/health/readiness
+   ```
+
+   La versión 0.3.0 incluye Actuator. Responde
+   `{"groups":["liveness","readiness"],"status":"UP"}` y `{"status":"UP"}`. Si `curl` no responde,
+   se esperan unos segundos a que la API termine de arrancar.
+
+3. Simular un equipo lento para ver el problema del arranque. En el editor, en el servicio `db` de
+   `compose.yaml`, se agrega una línea debajo de `image`:
+
+   ```yaml
+     db:
+       image: postgres:18.7
+       cpus: "0.25"
+   ```
+
+   `cpus: "0.25"` deja a la base con un cuarto de CPU, así que tarda más en inicializarse. Se
+   recrea todo con un volumen nuevo:
+
+   ```bash
+   docker compose down -v
+   docker compose up -d
+   docker compose ps -a
+   docker compose logs api | grep "Connection refused"
+   ```
+
+   Pasados unos segundos, la API aparece como `Exited (1)` y su log contiene `Connection refused`:
+   Compose la arrancó en cuanto el contenedor de la base estuvo en ejecución, pero PostgreSQL todavía
+   no aceptaba conexiones.
+
+4. Reemplazar `compose.yaml` por la versión con healthchecks y la dependencia declarada. Conserva
+   `cpus: "0.25"`, para comprobar la solución en las mismas condiciones:
+
+   ```bash
+   cat > compose.yaml <<'EOF'
+   name: catalog
+
+   services:
+     db:
+       image: postgres:18.7
+       cpus: "0.25"
+       environment:
+         POSTGRES_DB: ${DB_NAME:?falta DB_NAME en el archivo .env}
+         POSTGRES_USER: ${DB_USER:?falta DB_USER en el archivo .env}
+         POSTGRES_PASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+       volumes:
+         - pgdata:/var/lib/postgresql
+       networks:
+         - backend
+       healthcheck:
+         test: ["CMD", "pg_isready", "-U", "${DB_USER}", "-d", "${DB_NAME}"]
+         interval: 10s
+         timeout: 5s
+         retries: 5
+         start_period: 30s
+         start_interval: 1s
+
+     api:
+       image: edsonmgoz/catalog-api:0.3.0
+       environment:
+         DB_HOST: db
+         DB_NAME: ${DB_NAME:?falta DB_NAME en el archivo .env}
+         DB_USER: ${DB_USER:?falta DB_USER en el archivo .env}
+         DB_PASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+       ports:
+         - "${API_PORT:-8080}:8080"
+       networks:
+         - backend
+       depends_on:
+         db:
+           condition: service_healthy
+           restart: true
+       healthcheck:
+         test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health/readiness"]
+         interval: 10s
+         timeout: 5s
+         retries: 3
+         start_period: 60s
+         start_interval: 2s
+
+   volumes:
+     pgdata:
+
+   networks:
+     backend:
+   EOF
+
+   docker compose down -v
+   docker compose up -d
+   docker compose ps
+   ```
+
+   `up` muestra `Waiting` y `Healthy` para `db` antes de `Started` para `api`. `ps` muestra la API
+   en `health: starting` y, unos segundos después, en `healthy`. `pg_isready` comprueba que
+   PostgreSQL acepte conexiones; la API se comprueba con su endpoint `readiness`, que incluye la
+   base de datos.
+
+5. Reiniciar la base y ver cómo Compose reinicia también la API, por `restart: true`:
+
+   ```bash
+   docker compose restart db
+   ```
+
+   La salida muestra `db` en `Restarting`, `Healthy` y luego `api` en `Restarting` y `Started`.
+
+6. Reemplazar `compose.yaml` por la versión con límites de recursos para los dos servicios. La
+   simulación `cpus: "0.25"` desaparece:
+
+   ```bash
+   cat > compose.yaml <<'EOF'
+   name: catalog
+
+   services:
+     db:
+       image: postgres:18.7
+       deploy:
+         resources:
+           limits:
+             cpus: "1"
+             memory: 256m
+       environment:
+         POSTGRES_DB: ${DB_NAME:?falta DB_NAME en el archivo .env}
+         POSTGRES_USER: ${DB_USER:?falta DB_USER en el archivo .env}
+         POSTGRES_PASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+       volumes:
+         - pgdata:/var/lib/postgresql
+       networks:
+         - backend
+       healthcheck:
+         test: ["CMD", "pg_isready", "-U", "${DB_USER}", "-d", "${DB_NAME}"]
+         interval: 10s
+         timeout: 5s
+         retries: 5
+         start_period: 30s
+         start_interval: 1s
+
+     api:
+       image: edsonmgoz/catalog-api:0.3.0
+       deploy:
+         resources:
+           limits:
+             cpus: "2"
+             memory: 512m
+       environment:
+         DB_HOST: db
+         DB_NAME: ${DB_NAME:?falta DB_NAME en el archivo .env}
+         DB_USER: ${DB_USER:?falta DB_USER en el archivo .env}
+         DB_PASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+       ports:
+         - "${API_PORT:-8080}:8080"
+       networks:
+         - backend
+       depends_on:
+         db:
+           condition: service_healthy
+           restart: true
+       healthcheck:
+         test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health/readiness"]
+         interval: 10s
+         timeout: 5s
+         retries: 3
+         start_period: 60s
+         start_interval: 2s
+
+   volumes:
+     pgdata:
+
+   networks:
+     backend:
+   EOF
+
+   docker compose up -d
+   docker compose ps
+   docker stats --no-stream
+   ```
+
+   Cuando `ps` muestra los dos servicios en `healthy`, la columna `MEM USAGE / LIMIT` de `stats`
+   muestra el límite de cada contenedor: alrededor de 230 MiB de 512 MiB para la API y 43 MiB de
+   256 MiB para la base. Si la API acaba de arrancar, su CPU aparece alta y su memoria más baja; se
+   repite `docker stats --no-stream` unos segundos después.
+
+7. Generar carga sobre la API y mirar las métricas en vivo. En una terminal:
+
+   ```bash
+   docker stats
+   ```
+
+   En una segunda terminal, desde la misma carpeta, 50 clientes simultáneos durante 30 segundos:
+
+   ```bash
+   docker run --rm --name carga --network catalog_backend httpd:2.4.71-alpine3.24 \
+     ab -c 50 -t 30 -n 1000000 http://api:8080/api/products
+   ```
+
+   El contenedor `carga` entra a la red del proyecto y llama a la API por su nombre de servicio.
+   Mientras corre, `docker stats` muestra la CPU de la API cerca de `200%`, que son las dos CPU de
+   su límite, y la memoria por debajo de 512 MiB. Al terminar, `ab` informa las peticiones por
+   segundo y el tiempo de respuesta. Ctrl+C cierra `docker stats`.
+
+8. Provocar que la API se quede sin memoria. En el editor, en el servicio `api`, se cambia
+   `memory: 512m` por `memory: 64m`:
+
+   ```bash
+   docker compose up -d
+   docker compose ps -a
+   docker inspect catalog-api-1 | grep OOMKilled
+   ```
+
+   Pasados unos segundos, la API aparece como `Exited (137)` y `inspect` muestra
+   `"OOMKilled": true`: el kernel terminó el proceso porque superó su límite. Se vuelve a
+   `memory: 512m` en el editor y se aplica con `docker compose up -d`.
+
+9. Crear un archivo de sobreescritura para el entorno de desarrollo y compararlo con el archivo
+   base:
+
+   ```bash
+   cat > compose.override.yaml <<'EOF'
+   services:
+     api:
+       environment:
+         MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: always
+   EOF
+
+   docker compose config | grep MANAGEMENT
+   docker compose -f compose.yaml config | grep MANAGEMENT
+   docker compose up -d
+   curl localhost:8080/actuator/health
+   ```
+
+   El primer `config` muestra la variable, porque Compose combina los dos archivos; el segundo no
+   muestra nada. `up` recrea solo `api` y la respuesta de salud incluye ahora el detalle de cada
+   componente, entre ellos `db`. En producción se usa `-f compose.yaml`.
+
+10. Reemplazar `compose.yaml` por la versión con dos servicios opcionales, cada uno en su perfil:
+    `respaldo`, que ejecuta `pg_dump` como en el reto de la sesión 3, y `adminer`, una herramienta
+    web para la base:
+
+    ```bash
+    cat > compose.yaml <<'EOF'
+    name: catalog
+
+    services:
+      db:
+        image: postgres:18.7
+        deploy:
+          resources:
+            limits:
+              cpus: "1"
+              memory: 256m
+        environment:
+          POSTGRES_DB: ${DB_NAME:?falta DB_NAME en el archivo .env}
+          POSTGRES_USER: ${DB_USER:?falta DB_USER en el archivo .env}
+          POSTGRES_PASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+        volumes:
+          - pgdata:/var/lib/postgresql
+        networks:
+          - backend
+        healthcheck:
+          test: ["CMD", "pg_isready", "-U", "${DB_USER}", "-d", "${DB_NAME}"]
+          interval: 10s
+          timeout: 5s
+          retries: 5
+          start_period: 30s
+          start_interval: 1s
+
+      api:
+        image: edsonmgoz/catalog-api:0.3.0
+        deploy:
+          resources:
+            limits:
+              cpus: "2"
+              memory: 512m
+        environment:
+          DB_HOST: db
+          DB_NAME: ${DB_NAME:?falta DB_NAME en el archivo .env}
+          DB_USER: ${DB_USER:?falta DB_USER en el archivo .env}
+          DB_PASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+        ports:
+          - "${API_PORT:-8080}:8080"
+        networks:
+          - backend
+        depends_on:
+          db:
+            condition: service_healthy
+            restart: true
+        healthcheck:
+          test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health/readiness"]
+          interval: 10s
+          timeout: 5s
+          retries: 3
+          start_period: 60s
+          start_interval: 2s
+
+      respaldo:
+        image: postgres:18.7
+        profiles:
+          - mantenimiento
+        environment:
+          PGPASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+        command: ["pg_dump", "-h", "db", "-U", "${DB_USER}", "-d", "${DB_NAME}", "-f", "/respaldo/catalog.sql"]
+        volumes:
+          - ./respaldo:/respaldo
+        networks:
+          - backend
+        depends_on:
+          db:
+            condition: service_healthy
+
+      adminer:
+        image: adminer:6.3.1
+        profiles:
+          - herramientas
+        environment:
+          ADMINER_DEFAULT_SERVER: db
+        ports:
+          - "127.0.0.1:8082:8080"
+        networks:
+          - backend
+        depends_on:
+          db:
+            condition: service_healthy
+
+    volumes:
+      pgdata:
+
+    networks:
+      backend:
+    EOF
+
+    docker compose up -d
+    docker compose config --services
+    docker compose --profile herramientas config --services
+    ```
+
+    `up` no crea ni `respaldo` ni `adminer`: sin su perfil no forman parte del modelo. La primera
+    lista muestra `db` y `api`; la segunda agrega `adminer`.
+
+11. Respaldar la base con el servicio `respaldo`:
+
+    ```bash
+    mkdir -p respaldo
+    docker compose run --rm respaldo
+    ls -l respaldo
+    ```
+
+    `run` activa el perfil del servicio que nombra, lo ejecuta una vez y elimina el contenedor.
+    Queda `respaldo/catalog.sql`, de unos 4 KB, con los productos. `mkdir -p` crea la carpeta antes,
+    para que en Linux no la cree Docker con dueño `root`.
+
+12. Abrir la base con Adminer:
+
+    ```bash
+    docker compose --profile herramientas up -d
+    ```
+
+    En el navegador, http://localhost:8082, con motor **PostgreSQL**, servidor `db`, usuario
+    `catalog`, contraseña `catalog` y base de datos `catalog`. Se ven las tablas `products` y
+    `flyway_schema_history`. Adminer se publica en `127.0.0.1`: solo es accesible desde el propio
+    equipo. Al terminar:
+
+    ```bash
+    docker compose stop adminer
+    ```
+
+13. Agregar al archivo de sobreescritura el servicio de desarrollo con Compose Watch:
+
+    ```bash
+    cat > compose.override.yaml <<'EOF'
+    services:
+      api:
+        build:
+          context: .
+          target: build
+        image: catalog-api:dev
+        command: ["./gradlew", "--no-daemon", "bootRun"]
+        environment:
+          MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: always
+        healthcheck:
+          disable: true
+        deploy:
+          resources:
+            limits:
+              memory: 1g
+        develop:
+          watch:
+            - action: sync+restart
+              path: ./src
+              target: /workspace/src
+            - action: rebuild
+              path: build.gradle
+    EOF
+
+    docker compose watch
+    ```
+
+    La primera vez construye la imagen `catalog-api:dev` hasta la etapa `build` del `Dockerfile`, la
+    que tiene el JDK y el código; tarda alrededor de un minuto y medio. Después levanta la API con
+    `./gradlew bootRun` y queda atenta a los cambios.
+
+14. En una segunda terminal, desde la misma carpeta, consultar un producto que no existe:
+
+    ```bash
+    curl localhost:8080/api/products/99
+    ```
+
+    En el editor, en
+    `src/main/java/io/github/edsonmgoz/catalog/exception/ProductNotFoundException.java`, se cambia
+    el texto `No se encontró el producto con id` por `No existe el producto con id` y se guarda.
+    `watch` muestra `Syncing service "api"` y `restarted`. Unos 10 segundos después, el mismo `curl`
+    responde con el texto nuevo, sin JDK en el equipo y sin reconstruir la imagen. Ctrl+C detiene
+    `watch`; los contenedores siguen en ejecución.
+
+15. Volver a la configuración de producción, solo con el archivo base:
+
+    ```bash
+    docker compose -f compose.yaml up -d
+    docker compose ps
+    ```
+
+    Compose recrea `api` con la imagen publicada `edsonmgoz/catalog-api:0.3.0`, que vuelve a
+    `healthy`. El mismo proyecto sirve para dos entornos.
+
+16. Dividir el proyecto: la base pasa a su propio archivo, `db.yaml`, y `compose.yaml` la incorpora
+    con `include`:
+
+    ```bash
+    cat > db.yaml <<'EOF'
+    services:
+      db:
+        image: postgres:18.7
+        deploy:
+          resources:
+            limits:
+              cpus: "1"
+              memory: 256m
+        environment:
+          POSTGRES_DB: ${DB_NAME:?falta DB_NAME en el archivo .env}
+          POSTGRES_USER: ${DB_USER:?falta DB_USER en el archivo .env}
+          POSTGRES_PASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+        volumes:
+          - pgdata:/var/lib/postgresql
+        networks:
+          - backend
+        healthcheck:
+          test: ["CMD", "pg_isready", "-U", "${DB_USER}", "-d", "${DB_NAME}"]
+          interval: 10s
+          timeout: 5s
+          retries: 5
+          start_period: 30s
+          start_interval: 1s
+
+    volumes:
+      pgdata:
+
+    networks:
+      backend:
+    EOF
+
+    cat > compose.yaml <<'EOF'
+    name: catalog
+
+    include:
+      - db.yaml
+
+    services:
+      api:
+        image: edsonmgoz/catalog-api:0.3.0
+        deploy:
+          resources:
+            limits:
+              cpus: "2"
+              memory: 512m
+        environment:
+          DB_HOST: db
+          DB_NAME: ${DB_NAME:?falta DB_NAME en el archivo .env}
+          DB_USER: ${DB_USER:?falta DB_USER en el archivo .env}
+          DB_PASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+        ports:
+          - "${API_PORT:-8080}:8080"
+        networks:
+          - backend
+        depends_on:
+          db:
+            condition: service_healthy
+            restart: true
+        healthcheck:
+          test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health/readiness"]
+          interval: 10s
+          timeout: 5s
+          retries: 3
+          start_period: 60s
+          start_interval: 2s
+
+      respaldo:
+        image: postgres:18.7
+        profiles:
+          - mantenimiento
+        environment:
+          PGPASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+        command: ["pg_dump", "-h", "db", "-U", "${DB_USER}", "-d", "${DB_NAME}", "-f", "/respaldo/catalog.sql"]
+        volumes:
+          - ./respaldo:/respaldo
+        networks:
+          - backend
+        depends_on:
+          db:
+            condition: service_healthy
+
+      adminer:
+        image: adminer:6.3.1
+        profiles:
+          - herramientas
+        environment:
+          ADMINER_DEFAULT_SERVER: db
+        ports:
+          - "127.0.0.1:8082:8080"
+        networks:
+          - backend
+        depends_on:
+          db:
+            condition: service_healthy
+    EOF
+
+    docker compose -f compose.yaml up -d
+    ```
+
+    Los dos servicios responden `Running`: el modelo resultante es idéntico al anterior, así que
+    Compose no recrea nada. `docker compose config` lo muestra completo.
+
+</Steps>
+
+Para eliminar lo creado en la sesión, desde la carpeta `~/catalog-api-0.3.0`:
+
+```bash
+docker compose --profile '*' down -v
+docker image rm catalog-api:dev
+```
+
+`--profile '*'` incluye los servicios de todos los perfiles. Sin él, `down` deja en ejecución a
+`adminer` y, con él, la red del proyecto.
+
+<Aside type="tip" title="Bonus: la salud de los contenedores en la terminal">
+	[oxker](https://github.com/mrjackwills/oxker) es una interfaz de terminal que muestra los
+	contenedores con su estado, CPU, memoria y logs, y permite detenerlos o reiniciarlos. Se ejecuta
+	como contenedor, sin instalar nada:
+
+	```bash
+	docker run --rm -it -v /var/run/docker.sock:/var/run/docker.sock:ro mrjackwills/oxker:0.13.4
+	```
+
+	Se sale con `q`. Montar `docker.sock` le da control total sobre Docker, incluso con `:ro`: se hace
+	solo con herramientas de confianza. [ctop](https://github.com/bcicen/ctop) cumple una función
+	parecida, pero no publica versiones desde marzo de 2022.
+</Aside>
+
+## Errores frecuentes
+
+| Mensaje | Causa | Solución |
+|---|---|---|
+| La API queda en `Exited (1)` con `Connection refused` | Arrancó antes de que PostgreSQL aceptara conexiones | `depends_on` con `condition: service_healthy` y un healthcheck en `db` (paso 4) |
+| `dependency failed to start: container catalog-db-1 exited (1)` | La base terminó con error, por ejemplo con el volumen en `/var/lib/postgresql/data` | `docker compose logs db`; el volumen va en `/var/lib/postgresql` |
+| La API queda en `unhealthy` con `exec: "curl": executable file not found` | Healthcheck copiado de una guía, con una imagen que no trae `curl` | Usar la imagen 0.3.0, que lo incluye, o un comando que exista en la imagen |
+| `Exited (137)` y `"OOMKilled": true` | El contenedor superó su límite de memoria | Subir `memory` según lo que muestra `docker stats` |
+| `services.api.deploy.resources.limits.memory must be a string` | Un valor de memoria vacío o mal escrito | Escribirlo como `512m` o `1g` |
+| La imagen publicada se reemplazó por la de desarrollo | El servicio con `build` en el archivo de sobreescritura no tiene su propio `image` | Darle otro nombre: `image: catalog-api:dev` |
+| Adminer no conecta con la base | El formulario tiene elegido MySQL / MariaDB, el motor por defecto | Elegir **PostgreSQL** en "Motor de base de datos" |
+| `Network catalog_backend Resource is still in use` al hacer `down` | `adminer` sigue en ejecución porque su perfil no estaba activo | `docker compose --profile '*' down` |
+
+## Desde la experiencia en producción
+
+- Todo servicio del que dependen otros declara un healthcheck. `depends_on` sin condición solo
+  ordena la creación de los contenedores; no espera a que el servicio esté listo.
+- Un contenedor `unhealthy` no se reinicia solo: Docker solo informa el estado. La política
+  `restart` actúa cuando el proceso termina, no cuando el healthcheck falla.
+- `start_period` da margen al arranque: durante ese tiempo los fallos no cuentan.
+  `start_interval` comprueba con más frecuencia mientras dura ese margen, así que el servicio queda
+  `healthy` antes.
+- Los límites se fijan midiendo con `docker stats` bajo carga, no a ojo. Un límite de CPU bajo no
+  rompe la aplicación, pero la vuelve lenta: en el ensayo, la API tardó 3 s en arrancar sin límite,
+  8,7 s con una CPU y 20,6 s con media. Cómo la JVM usa la memoria del contenedor se ve en la
+  sesión 6.
+- Las herramientas de administración, como Adminer, no se publican en `0.0.0.0` ni viven en el
+  archivo de producción: van en un perfil y en `127.0.0.1`.
+- Las imágenes base mínimas no traen `curl` ni `wget`. Antes de copiar un healthcheck, se
+  comprueba que el comando exista en la imagen.
+- `compose.override.yaml` es para el equipo de desarrollo. En el servidor se usa
+  `docker compose -f compose.yaml`, o un archivo propio de producción, para no aplicar por error
+  la configuración de desarrollo.
+
+## Reto opcional
+
+Comprobar qué pasa con la API si la base se cae en ejecución, con la aplicación en su
+configuración de producción.
+
+<details>
+<summary>Una solución posible</summary>
+
+```bash
+docker compose -f compose.yaml stop db
+curl localhost:8080/actuator/health/liveness
+curl localhost:8080/actuator/health/readiness
+docker compose ps
+```
+
+`liveness` responde `UP` al instante y `readiness`, `DOWN` (código 503) unos 30 segundos después:
+es lo que la API espera una conexión con la base antes de darla por perdida. El proceso está vivo,
+pero no puede atender peticiones. Unos 40 segundos después de detener la base, la API pasa a
+`unhealthy`: cada comprobación supera su `timeout` de 5 segundos y falla tres veces seguidas. Si
+`ps` todavía muestra `healthy`, se repite unos segundos después. La API no se reinicia.
+
+```bash
+docker compose -f compose.yaml start db
+docker compose ps
+```
+
+Con la base de vuelta, la API se recupera sola y vuelve a `healthy` en unos 10 segundos.
+
+</details>
+
+## Documentación oficial
+
+- [Control startup and shutdown order in Compose](https://docs.docker.com/compose/how-tos/startup-order/):
+  `depends_on`, `condition` y `restart`.
+- [Compose file reference: healthcheck](https://docs.docker.com/reference/compose-file/services/#healthcheck)
+- [Compose file reference: deploy](https://docs.docker.com/reference/compose-file/deploy/):
+  `resources.limits`.
+- [Use Compose Watch](https://docs.docker.com/compose/how-tos/file-watch/)
+- [Using profiles with Compose](https://docs.docker.com/compose/how-tos/profiles/)
+- [Merge Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/):
+  `compose.override.yaml` y `-f`.
+- [Include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/)
+- [Referencia de `docker stats`](https://docs.docker.com/reference/cli/docker/container/stats/)
+- [Spring Boot Actuator: Kubernetes probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes):
+  `liveness` y `readiness`.

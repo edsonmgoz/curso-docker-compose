@@ -33,6 +33,11 @@ usa [versionado semántico](https://semver.org/lang/es/).
   servicio con `up`, `ps`, `logs`, `exec` y `down`, `catalog-api` con PostgreSQL en un solo archivo,
   variables y archivo `.env` con valores por defecto y variables obligatorias, y diagnóstico con
   Compose, con errores frecuentes, recomendaciones, reto opcional y documentación oficial.
+- Material de la sesión 5: `catalog-api` 0.3.0 con Actuator, arranque prematuro simulado y resuelto
+  con healthchecks y `depends_on`, límites de CPU y memoria con prueba de carga y `OOMKilled`,
+  archivo de sobreescritura, perfiles con respaldo por `pg_dump` y Adminer, Compose Watch sin JDK
+  en el equipo, configuración de producción con `-f` y división del proyecto con `include`, con
+  errores frecuentes, recomendaciones, reto opcional y documentación oficial.
 - Decoración navideña sutil en todas las páginas (`src/temporada/`): nieve continua al navegar,
   gorro navideño sobre el logo y guirnalda de luces bajo la cabecera. Deja de mostrarse el 7 de
   enero de 2027; si el sistema pide reducir movimiento, no hay nieve y las luces quedan fijas.
