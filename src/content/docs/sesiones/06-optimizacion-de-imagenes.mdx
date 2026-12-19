@@ -7,6 +7,7 @@ sidebar:
   order: 6
 ---
 
+import { Aside, Steps } from '@astrojs/starlight/components';
 import SesionCabecera from '../../../components/SesionCabecera.astro';
 
 <SesionCabecera numero={6} />
@@ -18,3 +19,614 @@ import SesionCabecera from '../../../components/SesionCabecera.astro';
 - Cache de dependencias durante el build (Maven o Gradle; el proyecto del curso usa Gradle) para reducir los tiempos de construcción.
 - Optimización de imágenes para aplicaciones Java: tamaño, orden de capas y uso de memoria de la JVM dentro de contenedores.
 - Elección de la imagen base (completa, slim, alpine o distroless) y sus implicaciones.
+
+## Antes de la sesión
+
+- La carpeta `~/catalog-api-0.3.0` de la sesión 5. Si no existe, se descarga de nuevo la versión
+  0.3.0, como en el paso 1 de la sesión 5.
+- Las imágenes de la sesión, alrededor de 900 MB en total. `eclipse-temurin:25-jdk-noble` y
+  `postgres:18.7` ya se descargaron para la sesión 5:
+
+  ```bash
+  docker pull eclipse-temurin:25-jdk-noble
+  docker pull eclipse-temurin:25-jre-noble
+  docker pull eclipse-temurin:25-jre-alpine
+  docker pull gcr.io/distroless/java25-debian13@sha256:954d156a5bc4f3a7ccd53b2e07cb7b246f50a0ccd77713a7fb735e8d86432815
+  docker pull alpine:3.24
+  docker pull postgres:18.7
+  ```
+
+  La imagen distroless se descarga por su digest: no publica etiquetas de versión.
+- Un editor de texto para modificar archivos del proyecto, por ejemplo Visual Studio Code.
+
+## Conceptos clave
+
+- **BuildKit**: el motor de construcción de Docker desde la versión 23. Frente al builder
+  tradicional, construye en paralelo las etapas independientes, omite las que el resultado no
+  necesita y agrega funciones como `RUN --mount` y `--platform`.
+- **`docker buildx`**: el cliente de BuildKit. `docker build` es un alias de `docker buildx build`;
+  `buildx` agrega la gestión de builders, el historial de construcciones y el uso de la caché.
+- **Etapa de pruebas**: una etapa del `Dockerfile` que ejecuta las pruebas sobre el código ya
+  compilado. Se construye con `--target test`; si una prueba falla, el build termina con error.
+- **Cache mount**: `RUN --mount=type=cache` monta una carpeta que se conserva entre construcciones,
+  sin formar parte de la imagen. Con Gradle, `/root/.gradle` guarda Gradle y las dependencias ya
+  descargadas.
+- **Jar en capas**: Spring Boot separa el jar en dependencias, cargador y código de la aplicación.
+  Copiadas en ese orden, cada parte es una capa, y un cambio de código solo reemplaza la última.
+- **Memoria de la JVM en un contenedor**: la JVM lee el límite del contenedor (cgroups) y, por
+  defecto, reserva para el heap hasta el 25 % de ese límite. El proceso usa además memoria fuera
+  del heap.
+- **Imagen base**: completa (sistema con herramientas), slim (el mismo sistema recortado), alpine
+  (musl y BusyBox, muy pequeña) o distroless (solo el runtime, sin shell ni gestor de paquetes).
+
+## Comandos
+
+| Comando | Qué hace |
+|---|---|
+| `docker build --target test .` | Construye hasta la etapa `test`, es decir, ejecuta las pruebas |
+| `DOCKER_BUILDKIT=0 docker build .` | Usa el builder tradicional, obsoleto; solo para comparar |
+| `docker buildx ls` | Lista los builders y su driver |
+| `docker buildx history ls` | Lista las construcciones recientes con su duración |
+| `docker buildx du` | Lista la caché de construcción y el espacio que ocupa |
+| `docker history imagen` | Muestra las capas de una imagen, su tamaño y cuándo se crearon |
+| `java -XshowSettings:system -version` | Muestra la memoria y las CPU que la JVM detecta en el contenedor |
+| `java -XshowSettings:vm -version` | Muestra el heap máximo que calcula la JVM |
+| `java -Xlog:gc -version` | Muestra el recolector de basura que elige la JVM |
+
+## Práctica guiada
+
+Los comandos se ejecutan en la terminal del curso: Ubuntu (WSL 2) o Git Bash en Windows, Terminal
+en macOS y la terminal habitual en Linux. En Git Bash, antes de empezar, se ejecuta
+`export MSYS_NO_PATHCONV=1`.
+
+Los archivos completos se crean desde la terminal con `cat > archivo <<'EOF'`; los cambios de una
+línea se hacen con el editor. Los tiempos de construcción dependen del equipo y de la red: lo que
+importa es la diferencia entre un paso y otro.
+
+<Steps>
+
+1. Retirar la aplicación de la sesión 5 y su archivo de desarrollo, que hoy no se usa:
+
+   ```bash
+   cd ~/catalog-api-0.3.0
+   docker compose --profile '*' down -v
+   rm -f compose.override.yaml
+   ```
+
+   Si la carpeta se descargó de nuevo, basta con entrar en ella: las otras dos líneas no hacen
+   falta, y `down` respondería que faltan las variables del archivo `.env`, que se crea en el
+   paso 16.
+
+2. Construir la imagen tal como está en la versión 0.3.0 y medirla:
+
+   ```bash
+   docker build -t catalog-api:base .
+   docker images catalog-api
+   docker history catalog-api:base
+   ```
+
+   Sin caché, la construcción tarda alrededor de un minuto: descarga Gradle y las dependencias. Si
+   la sesión 5 construyó la imagen de desarrollo con Compose Watch, la etapa `build` sale de la
+   caché y tarda segundos. La imagen pesa unos 402 MB. En `history`, el jar es una sola capa de 61,7 MB, y la instalación de
+   `curl`, otra de 6,4 MB.
+
+3. Simular el cambio de versión que trae cada release. En el editor, en `build.gradle`, se cambia
+   `version = '0.3.0'` por `version = '0.3.1'`:
+
+   ```bash
+   docker build -t catalog-api:base .
+   ```
+
+   Tarda entre 40 segundos y un minuto, según la red, y la línea
+   `RUN ./gradlew --no-daemon dependencies` vuelve a ejecutarse: al cambiar `build.gradle`, esa capa y todas las siguientes se reconstruyen, y Gradle
+   descarga de nuevo todas las dependencias.
+
+4. Comparar BuildKit con el builder tradicional. En una carpeta aparte, un `Dockerfile` con dos
+   etapas que tardan 5 segundos cada una y una tercera de 10 segundos que el resultado no usa:
+
+   ```bash
+   mkdir -p ~/etapas
+   cd ~/etapas
+   cat > Dockerfile <<'EOF'
+   FROM alpine:3.24 AS a
+   RUN sleep 5 && echo a > /a.txt
+
+   FROM alpine:3.24 AS b
+   RUN sleep 5 && echo b > /b.txt
+
+   FROM alpine:3.24 AS c
+   RUN sleep 10 && echo c > /c.txt
+
+   FROM alpine:3.24
+   COPY --from=a /a.txt /
+   COPY --from=b /b.txt /
+   CMD ["cat", "/a.txt", "/b.txt"]
+   EOF
+
+   DOCKER_BUILDKIT=0 docker build --no-cache -t etapas:clasico .
+   docker build --no-cache -t etapas:buildkit .
+   ```
+
+   El builder tradicional avisa que es obsoleto, ejecuta los pasos uno detrás de otro y construye
+   también la etapa `c`: unos 20 segundos. BuildKit construye `a` y `b` a la vez y omite `c`: unos
+   5 segundos.
+
+5. Revisar los builders, el historial y la caché con `buildx`:
+
+   ```bash
+   docker buildx ls
+   docker buildx history ls
+   docker buildx du | tail -4
+   ```
+
+   `ls` marca con `*` el builder en uso, de driver `docker`. `history ls` muestra cada construcción
+   con su duración: las de `catalog-api-0.3.0` del paso 2 y del paso 3, y la de `etapas`. `du`
+   lista cada registro de la caché; sus últimas líneas muestran el espacio total que ocupa.
+
+6. Volver a la carpeta del proyecto y reemplazar el `Dockerfile` por uno con una etapa de pruebas.
+   La etapa `test` parte de `build`, que ya tiene el código compilado:
+
+   ```bash
+   cd ~/catalog-api-0.3.0
+   cat > Dockerfile <<'EOF'
+   FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk-noble AS build
+   WORKDIR /workspace
+   COPY --chmod=755 gradlew ./
+   COPY gradle gradle
+   COPY settings.gradle build.gradle ./
+   RUN ./gradlew --no-daemon dependencies
+   COPY src src
+   RUN ./gradlew --no-daemon bootJar
+
+   FROM build AS test
+   RUN ./gradlew --no-daemon test
+
+   FROM eclipse-temurin:25-jre-noble
+   RUN apt-get update \
+       && apt-get install -y --no-install-recommends curl \
+       && rm -rf /var/lib/apt/lists/*
+   WORKDIR /app
+   COPY --from=build /workspace/build/libs/catalog-api.jar app.jar
+   EXPOSE 8080
+   ENTRYPOINT ["java", "-jar", "app.jar"]
+   EOF
+
+   docker build --target test .
+   ```
+
+   `--target test` construye hasta la etapa `test`: Gradle ejecuta las 10 pruebas de la API y
+   termina con `BUILD SUCCESSFUL`. No hace falta una base de datos.
+
+7. Romper una prueba con el mismo cambio de la sesión 5. En el editor, en
+   `src/main/java/io/github/edsonmgoz/catalog/exception/ProductNotFoundException.java`, se cambia
+   el texto `No se encontró el producto con id` por `No existe el producto con id` y se guarda:
+
+   ```bash
+   docker build --target test .
+   docker build -t catalog-api:roto .
+   ```
+
+   El primer build falla: `10 tests completed, 2 failed` y `BUILD FAILED`. Dos pruebas esperaban el
+   texto anterior. El segundo build, sin `--target`, termina bien: la imagen final no depende de la
+   etapa `test`, así que BuildKit no la ejecuta. Por eso un pipeline construye primero con
+   `--target test` y solo después la imagen final. Se vuelve al texto original en el editor y se
+   guarda.
+
+8. Reemplazar el `Dockerfile` por uno con cache mount para Gradle. La línea de `dependencies`
+   desaparece: las dependencias quedan en la caché, no en una capa:
+
+   ```bash
+   cat > Dockerfile <<'EOF'
+   FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk-noble AS build
+   WORKDIR /workspace
+   COPY --chmod=755 gradlew ./
+   COPY gradle gradle
+   COPY settings.gradle build.gradle ./
+   COPY src src
+   RUN --mount=type=cache,target=/root/.gradle \
+       ./gradlew --no-daemon bootJar
+
+   FROM build AS test
+   RUN --mount=type=cache,target=/root/.gradle \
+       ./gradlew --no-daemon test
+
+   FROM eclipse-temurin:25-jre-noble
+   RUN apt-get update \
+       && apt-get install -y --no-install-recommends curl \
+       && rm -rf /var/lib/apt/lists/*
+   WORKDIR /app
+   COPY --from=build /workspace/build/libs/catalog-api.jar app.jar
+   EXPOSE 8080
+   ENTRYPOINT ["java", "-jar", "app.jar"]
+   EOF
+
+   docker build -t catalog-api:cache .
+   ```
+
+   La primera vez la caché está vacía: Gradle descarga todo y tarda lo mismo que en el paso 2.
+
+9. Repetir el cambio de versión del paso 3. En el editor, en `build.gradle`, se cambia
+   `version = '0.3.1'` por `version = '0.3.2'`:
+
+   ```bash
+   docker build -t catalog-api:cache .
+   docker buildx history ls
+   ```
+
+   Tarda alrededor de 7 segundos: la capa se reconstruye igual, pero Gradle encuentra las
+   dependencias en la caché y no descarga nada. En `history ls`, la construcción del paso 3 aparece
+   con su minuto, más abajo, y esta con unos 7 segundos.
+
+10. Reemplazar el `Dockerfile` por uno que copia el jar en capas. La etapa `extract` separa el jar
+    con la herramienta de Spring Boot, y la etapa final copia cada parte por separado:
+
+    ```bash
+    cat > Dockerfile <<'EOF'
+    FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk-noble AS build
+    WORKDIR /workspace
+    COPY --chmod=755 gradlew ./
+    COPY gradle gradle
+    COPY settings.gradle build.gradle ./
+    COPY src src
+    RUN --mount=type=cache,target=/root/.gradle \
+        ./gradlew --no-daemon bootJar
+
+    FROM build AS test
+    RUN --mount=type=cache,target=/root/.gradle \
+        ./gradlew --no-daemon test
+
+    FROM build AS extract
+    RUN java -Djarmode=tools -jar build/libs/catalog-api.jar extract --layers --destination extracted
+
+    FROM eclipse-temurin:25-jre-noble
+    RUN apt-get update \
+        && apt-get install -y --no-install-recommends curl \
+        && rm -rf /var/lib/apt/lists/*
+    WORKDIR /app
+    COPY --from=extract /workspace/extracted/dependencies/ ./
+    COPY --from=extract /workspace/extracted/spring-boot-loader/ ./
+    COPY --from=extract /workspace/extracted/snapshot-dependencies/ ./
+    COPY --from=extract /workspace/extracted/application/ ./
+    EXPOSE 8080
+    ENTRYPOINT ["java", "-jar", "catalog-api.jar"]
+    EOF
+
+    docker build -t catalog-api:capas .
+    docker history catalog-api:capas
+    ```
+
+    El jar ya no es una capa de 61,7 MB: las dependencias ocupan una de 61,4 MB y el código de la
+    API, otra de unos 23 KB. `catalog-api.jar` es ahora un jar pequeño que carga las dependencias
+    desde la carpeta `lib`.
+
+11. Publicar una versión nueva y ver qué capa cambia. En el editor, en `build.gradle`, se cambia
+    `version = '0.3.2'` por `version = '0.3.3'`:
+
+    ```bash
+    docker build -t catalog-api:capas .
+    ```
+
+    En la salida, `COPY --from=extract /workspace/extracted/dependencies/ ./` aparece como
+    `CACHED`: es la misma capa de 61,4 MB. Solo se vuelve a copiar `application`, que contiene la
+    versión de la API. Al publicar la imagen, el registro ya tiene las dependencias y solo se suben
+    unos 23 KB. Con el `Dockerfile` de la versión 0.3.0, el mismo cambio genera un jar nuevo de
+    61,7 MB.
+
+12. Ver cómo detecta la JVM los límites del contenedor, con la imagen JRE de la etapa final:
+
+    ```bash
+    docker run --rm eclipse-temurin:25-jre-noble java -XshowSettings:system -version
+    docker run --rm -m 512m --cpus 2 eclipse-temurin:25-jre-noble java -XshowSettings:system -version
+    ```
+
+    Sin límites, `Memory Limit` es `Unlimited` y `Effective CPU Count` muestra todas las CPU de
+    Docker. Con límites, la JVM lee `512.00M` y `2`: los toma de cgroups (`Provider: cgroupv2`).
+
+13. Ver el heap máximo que calcula la JVM y cómo se cambia:
+
+    ```bash
+    docker run --rm -m 512m eclipse-temurin:25-jre-noble java -XshowSettings:vm -version
+    docker run --rm -m 512m -e JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75 eclipse-temurin:25-jre-noble java -XshowSettings:vm -version
+    ```
+
+    Por defecto, el heap máximo es el 25 % del límite: alrededor de 124 MB de 512. Con
+    `MaxRAMPercentage=75`, alrededor de 371 MB. `JAVA_TOOL_OPTIONS` es una variable que la JVM lee
+    al arrancar, así que se ajusta sin cambiar la imagen.
+
+14. Ver qué recolector de basura elige la JVM según los recursos:
+
+    ```bash
+    docker run --rm -m 512m --cpus 2 eclipse-temurin:25-jre-noble java -Xlog:gc -version
+    docker run --rm -m 2g --cpus 2 eclipse-temurin:25-jre-noble java -Xlog:gc -version
+    ```
+
+    Con 512 MiB, la primera línea dice `Using Serial`; con 2 GiB y 2 CPU, `Using G1`. Con menos de
+    2 CPU o menos de 1792 MB, la JVM considera que el equipo es pequeño y elige Serial.
+
+15. Reemplazar la imagen base de la etapa final por Alpine. En el editor, en el `Dockerfile`, se
+    cambia `FROM eclipse-temurin:25-jre-noble` por `FROM eclipse-temurin:25-jre-alpine` y se
+    borran las tres líneas de `RUN apt-get` que instalan `curl`:
+
+    ```bash
+    docker build -t catalog-api:alpine .
+    docker images catalog-api
+    ```
+
+    `catalog-api:alpine` pesa unos 292 MB, frente a los 402 MB de `catalog-api:base`. Alpine usa
+    musl en lugar de glibc y BusyBox en lugar de las herramientas de GNU: no tiene `apt-get` ni
+    `curl`, pero sí `wget`.
+
+16. Levantar la API con la imagen nueva. El `compose.yaml` es el de la sesión 5, sin perfiles ni
+    `include`, con la imagen `catalog-api:alpine`:
+
+    ```bash
+    cat > .env <<'EOF'
+    DB_NAME=catalog
+    DB_USER=catalog
+    DB_PASSWORD=catalog
+    EOF
+
+    cat > compose.yaml <<'EOF'
+    name: catalog
+
+    services:
+      db:
+        image: postgres:18.7
+        deploy:
+          resources:
+            limits:
+              cpus: "1"
+              memory: 256m
+        environment:
+          POSTGRES_DB: ${DB_NAME:?falta DB_NAME en el archivo .env}
+          POSTGRES_USER: ${DB_USER:?falta DB_USER en el archivo .env}
+          POSTGRES_PASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+        volumes:
+          - pgdata:/var/lib/postgresql
+        networks:
+          - backend
+        healthcheck:
+          test: ["CMD", "pg_isready", "-U", "${DB_USER}", "-d", "${DB_NAME}"]
+          interval: 10s
+          timeout: 5s
+          retries: 5
+          start_period: 30s
+          start_interval: 1s
+
+      api:
+        image: catalog-api:alpine
+        deploy:
+          resources:
+            limits:
+              cpus: "2"
+              memory: 512m
+        environment:
+          DB_HOST: db
+          DB_NAME: ${DB_NAME:?falta DB_NAME en el archivo .env}
+          DB_USER: ${DB_USER:?falta DB_USER en el archivo .env}
+          DB_PASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en el archivo .env}
+        ports:
+          - "${API_PORT:-8080}:8080"
+        networks:
+          - backend
+        depends_on:
+          db:
+            condition: service_healthy
+            restart: true
+        healthcheck:
+          test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health/readiness"]
+          interval: 10s
+          timeout: 5s
+          retries: 3
+          start_period: 60s
+          start_interval: 2s
+
+    volumes:
+      pgdata:
+
+    networks:
+      backend:
+    EOF
+
+    docker compose up -d
+    ```
+
+    Unos segundos después, cuando la API terminó de arrancar:
+
+    ```bash
+    curl localhost:8080/api/products/1
+    docker compose ps
+    docker inspect catalog-api-1 | grep -m1 Output
+    ```
+
+    La API responde, pero `ps` la muestra en `health: starting` y, pasado el `start_period` de 60
+    segundos, en `unhealthy`. `inspect` muestra la causa: `exec: "curl": executable file not found
+    in $PATH`. Cambiar la imagen base cambió las herramientas disponibles.
+
+17. Corregir el healthcheck con `wget`, que Alpine sí trae. En el editor, en `compose.yaml`, se
+    reemplaza la línea `test` del servicio `api` por:
+
+    ```yaml
+          test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/actuator/health/readiness"]
+    ```
+
+    ```bash
+    docker compose up -d
+    docker compose ps
+    docker stats --no-stream
+    ```
+
+    Compose recrea `api`, que pasa a `healthy` en unos segundos. `stats` muestra la API en unos
+    230 MiB de 512: bastante más que los 128 MiB de heap del paso 13, porque la JVM también usa
+    memoria para las clases, el código compilado y los hilos.
+
+18. Probar una imagen distroless. En el editor, en el `Dockerfile`, se cambia
+    `FROM eclipse-temurin:25-jre-alpine` por:
+
+    ```dockerfile
+    FROM gcr.io/distroless/java25-debian13@sha256:954d156a5bc4f3a7ccd53b2e07cb7b246f50a0ccd77713a7fb735e8d86432815
+    ```
+
+    ```bash
+    docker build -t catalog-api:distroless .
+    docker images catalog-api
+    docker run --rm --entrypoint sh catalog-api:distroless
+    docker compose exec api sh -c "id"
+    ```
+
+    La imagen distroless pesa unos 297 MB, casi lo mismo que la de Alpine. Su diferencia está en lo
+    que no trae: `docker run` falla con `exec: "sh": executable file not found in $PATH`, porque no
+    tiene shell, mientras que en el contenedor de Alpine `exec` responde. Sin shell ni `wget`, el
+    healthcheck no se puede hacer desde dentro del contenedor. Se vuelve en el editor a
+    `FROM eclipse-temurin:25-jre-alpine`.
+
+</Steps>
+
+Para eliminar lo creado en la sesión, desde la carpeta `~/catalog-api-0.3.0`:
+
+```bash
+docker compose down -v
+docker image rm catalog-api:base catalog-api:roto catalog-api:cache catalog-api:capas catalog-api:alpine catalog-api:distroless
+docker image rm etapas:clasico etapas:buildkit
+```
+
+La caché de Gradle queda en el builder: `docker buildx du` la incluye y `docker buildx prune` la
+libera junto con el resto de la caché de construcción.
+
+<Aside type="tip" title="Bonus: un JRE a la medida con jlink">
+	`jlink` arma un runtime de Java solo con los módulos que la aplicación usa. Con él, la etapa
+	final parte de `alpine:3.24` y la imagen baja a unos 167 MB. La lista de módulos es la que
+	informa `jdeps --print-module-deps` sobre el jar y sus dependencias:
+
+	```bash
+	cat > Dockerfile.jlink <<'EOF'
+	FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk-noble AS build
+	WORKDIR /workspace
+	COPY --chmod=755 gradlew ./
+	COPY gradle gradle
+	COPY settings.gradle build.gradle ./
+	COPY src src
+	RUN --mount=type=cache,target=/root/.gradle \
+	    ./gradlew --no-daemon bootJar
+
+	FROM build AS extract
+	RUN java -Djarmode=tools -jar build/libs/catalog-api.jar extract --layers --destination extracted
+
+	FROM eclipse-temurin:25-jdk-alpine AS jre
+	RUN jlink \
+	    --add-modules java.base,java.compiler,java.desktop,java.instrument,java.management,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.sql.rowset,jdk.jfr,jdk.unsupported \
+	    --strip-debug --no-man-pages --no-header-files \
+	    --output /jre
+
+	FROM alpine:3.24
+	ENV JAVA_HOME=/opt/java
+	ENV PATH="${JAVA_HOME}/bin:${PATH}"
+	COPY --from=jre /jre $JAVA_HOME
+	WORKDIR /app
+	COPY --from=extract /workspace/extracted/dependencies/ ./
+	COPY --from=extract /workspace/extracted/spring-boot-loader/ ./
+	COPY --from=extract /workspace/extracted/snapshot-dependencies/ ./
+	COPY --from=extract /workspace/extracted/application/ ./
+	EXPOSE 8080
+	ENTRYPOINT ["java", "-jar", "catalog-api.jar"]
+	EOF
+
+	docker build -f Dockerfile.jlink -t catalog-api:jlink .
+	docker images catalog-api
+	```
+
+	El costo es de mantenimiento: si una dependencia nueva necesita un módulo que no está en la
+	lista, la API falla en ejecución, no al construir. Conviene cuando el tamaño importa de verdad
+	y hay pruebas que recorren la aplicación completa. Requiere descargar
+	`eclipse-temurin:25-jdk-alpine`.
+</Aside>
+
+## Errores frecuentes
+
+| Mensaje | Causa | Solución |
+|---|---|---|
+| `failed to parse platform : "" is an invalid OS component` | Build con `DOCKER_BUILDKIT=0`: el builder tradicional no define `$BUILDPLATFORM` | Construir sin `DOCKER_BUILDKIT=0` |
+| `10 tests completed, 2 failed` y `BUILD FAILED` | Un cambio en el código rompió pruebas | Revisar los nombres de las pruebas que fallaron y corregir el cambio (paso 7) |
+| La imagen se construye aunque las pruebas fallan | La imagen final no depende de la etapa `test` y BuildKit la omite | Construir antes con `--target test` |
+| `Unable to access jarfile application.jar` | El ejemplo de la documentación de Spring Boot renombra el jar a `application.jar` | Usar el nombre real del jar: `catalog-api.jar` |
+| `"/workspace/extracted/dependencies": not found` | Falta la etapa `extract` o tiene otro nombre | Revisar que `FROM build AS extract` exista y coincida con `--from=extract` |
+| La API en `unhealthy` con `exec: "curl": executable file not found` | La imagen base nueva no trae `curl` | Usar `wget` en Alpine (paso 17) o un comando que exista en la imagen |
+| `exec: "sh": executable file not found in $PATH` | La imagen distroless no tiene shell | Es el comportamiento esperado; para diagnosticar existe la variante `:debug` |
+| Exited (137) y `"OOMKilled": true` tras subir `MaxRAMPercentage` | Heap más memoria fuera del heap superan el límite | Bajar el porcentaje o subir el límite, midiendo con `docker stats` |
+
+## Desde la experiencia en producción
+
+- La etapa de pruebas no se ejecuta sola: BuildKit construye solo lo que el resultado necesita. Un
+  pipeline corre `docker build --target test .` y, si pasa, construye la imagen final, que
+  reutiliza la caché de la compilación.
+- El cache mount vive en el builder. En un servidor de integración continua efímero, cada
+  ejecución empieza con la caché vacía; allí se usa la caché externa de BuildKit
+  (`--cache-to` y `--cache-from`) o la del propio servicio de CI.
+- `docker build --no-cache` no vacía los cache mounts: invalida las capas, pero Gradle encuentra
+  igual sus dependencias. Para empezar de cero se usa `docker buildx prune`.
+- El orden de capas se nota al publicar y al desplegar: con el jar en una sola capa, cada versión
+  sube y descarga 61 MB; con el jar en capas, solo el código que cambió.
+- `MaxRAMPercentage` se ajusta midiendo, no copiando un valor. En la API del curso, con 512 MiB y
+  50 clientes simultáneos durante 40 segundos, el pico de memoria fue de 296 MiB tanto con el 25 %
+  como con el 75 %: esta API no necesita más heap. Un valor fijo con `-Xmx` ignora el límite del
+  contenedor si después cambia; el porcentaje se adapta.
+- Sin límite de memoria, la JVM calcula el heap sobre toda la memoria de Docker: en Docker Desktop
+  con 8 GB, casi 2 GB para una API que usa 300 MB.
+- Elegir la imagen base es elegir qué herramientas quedan dentro. Alpine y distroless reducen el
+  tamaño y la superficie de ataque, pero cambian el diagnóstico: sin `curl`, sin shell o con musl.
+  La sesión 8 mide esa diferencia con un escáner de vulnerabilidades.
+- Las imágenes `-jdk` sirven para compilar; en ejecución se usa siempre un JRE. En esta API, la
+  etapa final con JDK pesaría 90 MB más sin ganar nada.
+- Las imágenes distroless no publican etiquetas de versión. Fijarlas por digest es la forma de
+  saber qué se ejecuta, como se vio en la sesión 1.
+
+## Reto opcional
+
+Medir cuánto se reduce la descarga de una imagen publicada con el jar en capas frente a una con
+el jar completo.
+
+<details>
+<summary>Una solución posible</summary>
+
+Con una cuenta de Docker Hub y la sesión iniciada con `docker login`, se publica la imagen en capas,
+se cambia la versión y se publica de nuevo:
+
+```bash
+USUARIO=tu-usuario
+docker build -t $USUARIO/catalog-api:capas-1 .
+docker push $USUARIO/catalog-api:capas-1
+```
+
+En el editor, en `build.gradle`, se sube la versión, por ejemplo a `0.3.4`:
+
+```bash
+docker build -t $USUARIO/catalog-api:capas-2 .
+docker push $USUARIO/catalog-api:capas-2
+```
+
+En el segundo `push`, todas las capas responden `Layer already exists` salvo la de la
+aplicación, de unos 23 KB. Con el `Dockerfile` de la versión 0.3.0, el mismo cambio vuelve a subir
+un jar de 61,7 MB. Un comentario en el código no sirve para esta prueba: no cambia el código
+compilado y la imagen resultante es idéntica.
+
+</details>
+
+## Documentación oficial
+
+- [Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): `--target` y
+  diferencias entre el builder tradicional y BuildKit.
+- [BuildKit](https://docs.docker.com/build/buildkit/)
+- [Builders](https://docs.docker.com/build/builders/): `docker build` y `docker buildx build`.
+- [Optimize cache usage in builds](https://docs.docker.com/build/cache/optimize/): orden de capas
+  y cache mounts.
+- [Referencia de `RUN --mount`](https://docs.docker.com/reference/dockerfile/#run---mount)
+- [Referencia de `docker buildx history`](https://docs.docker.com/reference/cli/docker/buildx/history/)
+- [Spring Boot: Efficient Container Images](https://docs.spring.io/spring-boot/reference/packaging/container-images/efficient-images.html)
+- [Spring Boot: Dockerfiles](https://docs.spring.io/spring-boot/reference/packaging/container-images/dockerfiles.html):
+  extracción en capas con `-Djarmode=tools`.
+- [Imagen oficial eclipse-temurin](https://hub.docker.com/_/eclipse-temurin): variantes JDK y
+  JRE, Ubuntu y Alpine.
+- [Distroless](https://github.com/GoogleContainerTools/distroless)
+- [Referencia de `java`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html):
+  `MaxRAMPercentage` y `-XshowSettings`.
+- [Referencia de `jlink`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html)

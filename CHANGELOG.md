@@ -38,6 +38,12 @@ usa [versionado semántico](https://semver.org/lang/es/).
   archivo de sobreescritura, perfiles con respaldo por `pg_dump` y Adminer, Compose Watch sin JDK
   en el equipo, configuración de producción con `-f` y división del proyecto con `include`, con
   errores frecuentes, recomendaciones, reto opcional y documentación oficial.
+- Material de la sesión 6: punto de partida medido, BuildKit frente al builder tradicional,
+  `docker buildx`, etapa de pruebas con `--target test`, cache mount de Gradle, jar de Spring Boot
+  en capas, memoria y recolector de la JVM según los límites del contenedor, y comparación de
+  imágenes base (Ubuntu, Alpine y distroless) con sus implicaciones en el healthcheck, con un JRE a
+  medida con `jlink` como bonus, errores frecuentes, recomendaciones, reto opcional y documentación
+  oficial.
 - Decoración navideña sutil en todas las páginas (`src/temporada/`): nieve continua al navegar,
   gorro navideño sobre el logo y guirnalda de luces bajo la cabecera. Deja de mostrarse el 7 de
   enero de 2027; si el sistema pide reducir movimiento, no hay nieve y las luces quedan fijas.
